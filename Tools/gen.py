@@ -12,7 +12,11 @@ Inputs, under C:\Projects\WoW\References\Forever (newest of each by default):
                                       level of the item a recipe makes
 
     python Tools/gen.py            # rewrite the data below the marker line
-    python Tools/gen.py --check    # exit 1 when the file would change; write nothing
+    python Tools/gen.py --check    # exit 1 when the data would change; write nothing
+
+A newer reference that changes no record changes only the Source() line: --check
+notes it and passes, since a release for it would carry nothing new. A real
+refresh (plain gen.py) still writes the new Source() line.
 
 Facts only: ids and numbers, no names. A value the generator doesn't know (a
 new profession, a new source word, a malformed field) stops it: nothing is
@@ -39,6 +43,9 @@ SOURCES = {"trainer": "t", "vendor": "v", "drop": "d", "quest": "q", "fished": "
            "pickpocketed": "p", "crafted": "c"}
 FAVOR = re.compile(r"^\d+ Merchant's Favor$")   # bought with a currency: a vendor
 ENCHANT_ITEM = 53                                # SpellEffect.Effect
+# The line render() writes for Source(), which opens the records' table.
+SOURCE_LINE = re.compile(r'^refill\(\{ tsv = "[^"]*", spellEffect = "[^"]*", '
+                         r'itemSparse = "[^"]*" \}, \{$', re.M)
 
 
 class DataError(Exception):
@@ -169,9 +176,14 @@ def splice(text, data):
     return head + data
 
 
+def records_only(text):
+    """The file without its Source() line: what --check compares."""
+    return SOURCE_LINE.sub("refill(SOURCE, {", text, count=1)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--check", action="store_true", help="exit 1 when the file would change")
+    ap.add_argument("--check", action="store_true", help="exit 1 when the data would change")
     ap.add_argument("--tsv")
     ap.add_argument("--spelleffect")
     ap.add_argument("--itemsparse")
@@ -193,9 +205,13 @@ def main(argv=None):
     print("%d recipes (%d make an item, %d enchant), from %s, SpellEffect %s, ItemSparse %s"
           % (len(records), makes, enchants, source["tsv"], source["spellEffect"], source["itemSparse"]))
     if a.check:
-        if new != old:
-            print("gen.py --check: %s would change" % lib.name, file=sys.stderr)
+        if records_only(new) != records_only(old):
+            print("gen.py --check: %s's data would change" % lib.name, file=sys.stderr)
             return 1
+        if new != old:
+            print("gen.py --check: data unchanged; only Source() would change, to tsv %s, "
+                  "SpellEffect %s, ItemSparse %s"
+                  % (source["tsv"], source["spellEffect"], source["itemSparse"]))
         return 0
     if new != old:
         lib.write_text(new, encoding="utf-8", newline="\n")

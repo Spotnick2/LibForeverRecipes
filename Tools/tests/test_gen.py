@@ -1,4 +1,6 @@
 """Tests for Tools/gen.py, on small invented inputs (python -m unittest discover Tools/tests)."""
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
@@ -85,6 +87,47 @@ class Gen(unittest.TestCase):
         self.assertEqual(gen.main(args + ["--check"]), 1)
         self.assertEqual(gen.main(args), 0)
         self.assertEqual(gen.main(args + ["--check"]), 0)
+
+    def check_args(self, lib, se, tsv_row=None):
+        return ["--tsv", str(self.tsv(tsv_row or row(5))), "--spelleffect", str(se),
+                "--itemsparse", str(self.isp), "--lib", str(lib)]
+
+    def written(self):
+        """A library file written from the inputs at 1.0.0.1."""
+        lib = self.dir / "Lib.lua"
+        lib.write_text("head\n" + gen.MARKER + "\n", encoding="utf-8")
+        self.assertEqual(gen.main(self.check_args(lib, self.se)), 0)
+        return lib
+
+    def test_check_passes_when_only_the_source_is_newer(self):
+        lib = self.written()
+        newer = self.dir / "forever-spelleffect-1.0.0.2.csv"
+        newer.write_text(self.se.read_text(encoding="utf-8"), encoding="utf-8")
+        before = lib.read_text(encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(gen.main(self.check_args(lib, newer) + ["--check"]), 0)
+        self.assertIn("only Source() would change", out.getvalue())
+        self.assertIn("SpellEffect 1.0.0.2", out.getvalue())
+        self.assertEqual(lib.read_text(encoding="utf-8"), before)   # --check writes nothing
+        self.assertEqual(gen.main(self.check_args(lib, newer)), 0)  # a refresh still writes it
+        self.assertIn('spellEffect = "1.0.0.2"', lib.read_text(encoding="utf-8"))
+
+    def test_check_fails_when_a_record_changes_with_the_source(self):
+        lib = self.written()
+        newer = self.dir / "forever-spelleffect-1.0.0.2.csv"
+        newer.write_text(self.se.read_text(encoding="utf-8"), encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(gen.main(self.check_args(lib, newer, row(5, reagents="200x1"))
+                                      + ["--check"]), 1)
+        self.assertIn("data would change", err.getvalue())
+
+    def test_check_fails_when_a_record_changes_alone(self):
+        lib = self.written()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(gen.main(self.check_args(lib, self.se, row(5, reagents="200x1"))
+                                      + ["--check"]), 1)
 
     def test_newest_sorts_builds_numerically(self):
         for b in ("1.60.1.9999", "1.60.1.71139"):
