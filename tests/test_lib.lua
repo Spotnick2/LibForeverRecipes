@@ -94,22 +94,23 @@ check("Makers agrees with makes", ok)
 
 -- 5. An equal or older copy loading later is a no-op.
 local holder = lib.data
-variant(1, "{ [1] = {164} }")()
+variant(active, "{ [1] = {164} }")()
 check("equal copy changes nothing", lib:Recipe(1) == nil and lib.data == holder)
 
 -- 6. A real upgrade after Makers was built: one recipe dropped, one moved.
+-- The versions are relative to the real MINOR, which grows with each release.
 fresh()
 lib = LibStub("LibForeverRecipes-1.0")
 check("Makers built", lib:Makers(3577) ~= nil)
 local data = lib.data
-variant(2, "{ [3308] = {186,1,1,1,1,1,9999}, [99] = {171} }")()
+variant(active + 1, "{ [3308] = {186,1,1,1,1,1,9999}, [99] = {171} }")()
 check("upgrade keeps the table", lib.data == data)
-check("upgrade revision", lib:Revision() == 2, lib:Revision())
+check("upgrade revision", lib:Revision() == active + 1, lib:Revision())
 check("dropped recipe gone", lib:Recipe(11479) == nil)
 check("moved recipe moved", lib:Recipe(3308).makes == 9999)
 check("old item has no makers", lib:Makers(3577) == nil)
 check("new item has its maker", lib:Makers(9999) and lib:Makers(9999)[1] == 3308)
-check("source follows", lib:Source().tsv == "t2")
+check("source follows", lib:Source().tsv == "t" .. (active + 1))
 local count = 0
 for _ in lib:Recipes() do count = count + 1 end
 check("only the new data iterates", count == 2, count)
@@ -117,7 +118,7 @@ check("only the new data iterates", count == 2, count)
 -- 7. A copy that stopped before its last line: every call refuses.
 fresh()
 lib = LibStub("LibForeverRecipes-1.0")
-variant(3, "{}", true)()
+variant(active + 1, "{}", true)()
 check("incomplete load refuses", not pcall(lib.Recipe, lib, 3308))
 check("incomplete load refuses Revision", not pcall(lib.Revision, lib))
 
