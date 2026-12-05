@@ -27,7 +27,7 @@ In your `.pkgmeta`:
 externals:
   Libs/LibForeverRecipes-1.0:
     url: https://github.com/Spotnick2/LibForeverRecipes
-    tag: r1
+    tag: r2
 
 ignore:
   - Libs/LibForeverRecipes-1.0/tests
@@ -51,7 +51,7 @@ local Recipes = LibStub("LibForeverRecipes-1.0")
 local r = Recipes:Recipe(3308)       -- { spell = 3308, line = 186, makes = 3577, reagents = {2776, 1}, ... }
 local spells = Recipes:Makers(3577)  -- { 3308, 11479 }: Gold Bar, smelted or transmuted
 for spell, recipe in Recipes:Recipes() do ... end   -- every recipe, in spell order
-Recipes:Source()                     -- { tsv = "2026-11-27", spellEffect = "1.60.1.71139", itemSparse = ... }
+Recipes:Source()                     -- { tsv = "2026-12-05", spellEffect = "1.60.1.71309", itemSparse = ... }
 Recipes:Revision()                   -- the active revision
 ```
 

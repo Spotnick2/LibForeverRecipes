@@ -94,22 +94,23 @@ check("Makers agrees with makes", ok)
 
 -- 5. An equal or older copy loading later is a no-op.
 local holder = lib.data
-variant(1, "{ [1] = {164} }")()
+variant(active, "{ [1] = {164} }")()
 check("equal copy changes nothing", lib:Recipe(1) == nil and lib.data == holder)
 
 -- 6. A real upgrade after Makers was built: one recipe dropped, one moved.
+-- The versions are relative to the real MINOR, which grows with each release.
 fresh()
 lib = LibStub("LibForeverRecipes-1.0")
 check("Makers built", lib:Makers(3577) ~= nil)
 local data = lib.data
-variant(2, "{ [3308] = {186,1,1,1,1,1,9999}, [99] = {171} }")()
+variant(active + 1, "{ [3308] = {186,1,1,1,1,1,9999}, [99] = {171} }")()
 check("upgrade keeps the table", lib.data == data)
-check("upgrade revision", lib:Revision() == 2, lib:Revision())
+check("upgrade revision", lib:Revision() == active + 1, lib:Revision())
 check("dropped recipe gone", lib:Recipe(11479) == nil)
 check("moved recipe moved", lib:Recipe(3308).makes == 9999)
 check("old item has no makers", lib:Makers(3577) == nil)
 check("new item has its maker", lib:Makers(9999) and lib:Makers(9999)[1] == 3308)
-check("source follows", lib:Source().tsv == "t2")
+check("source follows", lib:Source().tsv == "t" .. (active + 1))
 local count = 0
 for _ in lib:Recipes() do count = count + 1 end
 check("only the new data iterates", count == 2, count)
@@ -117,9 +118,44 @@ check("only the new data iterates", count == 2, count)
 -- 7. A copy that stopped before its last line: every call refuses.
 fresh()
 lib = LibStub("LibForeverRecipes-1.0")
-variant(3, "{}", true)()
+variant(active + 1, "{}", true)()
 check("incomplete load refuses", not pcall(lib.Recipe, lib, 3308))
 check("incomplete load refuses Revision", not pcall(lib.Revision, lib))
+
+-- 8. The released r1, frozen at its tag, and the current copy, in both orders
+--    (EMBEDDED-LIBRARIES.md §8). r1 is the only release with the old reagents of
+--    1266893 (2570, not 2589); the current copy alone says what an upgrade ends on.
+local R1 = "tests/fixtures/LibForeverRecipes-r1.lua"
+local function loadR1() assert(loadstring((read(R1):gsub("\r\n", "\n")), "released r1"))() end
+local function same(a, b)
+    if #a ~= #b then return false end
+    for i = 1, #a do if a[i] ~= b[i] then return false end end
+    return true
+end
+local alone = fresh()
+local want = { revision = alone:Revision(), tsv = alone:Source().tsv,
+               reagents = alone:Recipe(1266893).reagents }
+
+-- r1 first, then the current copy: a reference taken from r1 sees the new data.
+LibStub = nil
+assert(loadfile("LibStub/LibStub.lua"))()
+loadR1()
+local held = LibStub("LibForeverRecipes-1.0")
+check("r1 alone is revision 1", held:Revision() == 1, held:Revision())
+check("r1 alone has the old reagents", held:Recipe(1266893).reagents[1] == 2570)
+assert(loadfile("LibForeverRecipes.lua"))()
+check("r1 then current: one table", LibStub("LibForeverRecipes-1.0") == held)
+check("r1 then current: the current revision", held:Revision() == want.revision, held:Revision())
+check("r1 then current: the current reagents", same(held:Recipe(1266893).reagents, want.reagents))
+check("r1 then current: the current source", held:Source().tsv == want.tsv, held:Source().tsv)
+
+-- The current copy first, then r1: r1 changes nothing.
+held = fresh()
+loadR1()
+check("current then r1: one table", LibStub("LibForeverRecipes-1.0") == held)
+check("current then r1: the current revision", held:Revision() == want.revision, held:Revision())
+check("current then r1: the current reagents", same(held:Recipe(1266893).reagents, want.reagents))
+check("current then r1: the current source", held:Source().tsv == want.tsv, held:Source().tsv)
 
 print(("%d passed, %d failed"):format(passed, failures))
 if failures > 0 then os.exit(1) end
