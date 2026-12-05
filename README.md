@@ -1,0 +1,82 @@
+# LibForeverRecipes-1.0
+
+The profession recipes of **World of Warcraft: Forever** (1.60.1, Interface 16001), as an
+embedded LibStub library: one table every addon can share instead of each shipping its own copy.
+
+For each recipe spell it holds:
+
+| Field | What it is |
+|---|---|
+| `line` | the skill line id (171 Alchemy, 164 Blacksmithing, 333 Enchanting, ...) |
+| `learn` | the skill it's learned at (nil when unknown) |
+| `orange`, `yellow`, `green`, `grey` | the four difficulty thresholds |
+| `makes` | the item it makes, or nil |
+| `level` | that item's required level, or nil |
+| `reagents` | `{ item, count, item, count, ... }` |
+| `src` | where it's learned: letters from `t` trainer, `v` vendor, `d` drop, `q` quest, `f` fished, `p` pickpocketed, `c` crafted |
+| `enchant` | true when the spell enchants an item |
+
+Ids and numbers only, no names: the client gives those in the player's own language
+(`C_Item.GetItemNameByID`, `C_Spell.GetSpellName`).
+
+## Embedding it
+
+In your `.pkgmeta`:
+
+```yaml
+externals:
+  Libs/LibForeverRecipes-1.0:
+    url: https://github.com/Spotnick2/LibForeverRecipes
+    tag: r1
+
+ignore:
+  - Libs/LibForeverRecipes-1.0/tests
+  - Libs/LibForeverRecipes-1.0/Tools
+  - Libs/LibForeverRecipes-1.0/CLAUDE.md
+  - Libs/LibForeverRecipes-1.0/README.md
+```
+
+CurseForge's packager doesn't apply the library's own ignore list, so repeat it. Pin a tag: a
+`commit:` pin builds nothing on CurseForge. Then, in your TOC, before your own files:
+
+```
+Libs\LibForeverRecipes-1.0\LibForeverRecipes-1.0.xml
+```
+
+## The API
+
+```lua
+local Recipes = LibStub("LibForeverRecipes-1.0")
+
+local r = Recipes:Recipe(3308)       -- { spell = 3308, line = 186, makes = 3577, reagents = {2776, 1}, ... }
+local spells = Recipes:Makers(3577)  -- { 3308, 11479 }: Gold Bar, smelted or transmuted
+for spell, recipe in Recipes:Recipes() do ... end   -- every recipe, in spell order
+Recipes:Source()                     -- { tsv = "2026-11-27", spellEffect = "1.60.1.71139", itemSparse = ... }
+Recipes:Revision()                   -- the active revision
+```
+
+- `Recipe`, `Makers` and `Source` return fresh tables: change them as you like.
+- **Results are valid for one revision.** When another addon loads a newer copy, `Revision()`
+  changes and the data with it: rebuild anything you derived from it.
+- An item several recipes make has several makers, each with its own reagents and profession.
+- Every call errors if the newest loaded copy didn't finish loading.
+- Within 1.0 the API only grows: a newer revision is newer data, or a new function or field.
+
+## Where the data comes from
+
+`Tools/gen.py` writes everything below the marker line of `LibForeverRecipes.lua`, from the shared
+references on the owner's machine (`C:\Projects\WoW\References\Forever`):
+- `recipes\forever-recipes-<date>.tsv`, AltStable's recipe list (from Wowhead's Forever database
+  and the client's own tables);
+- `db\forever-spelleffect-<build>.csv` (which spells enchant an item: effect 53) and
+  `db\forever-itemsparse-<build>.csv` (required levels), the client's own tables from wago.tools.
+
+```
+python Tools/gen.py            # regenerate from the newest references
+python Tools/gen.py --check    # exit 1 when the data isn't the newest
+pwsh tests/run.ps1             # syntax, the Lua and Python tests, and --check
+```
+
+## Licence
+
+MIT. See `LICENSE`.

@@ -1,0 +1,24 @@
+# LibForeverRecipes-1.0 is never published on its own (it has no TOC, so the
+# packager would stop). Addons embed it through their .pkgmeta externals.
+#
+# CurseForge's packager does NOT apply this ignore list when it copies the
+# library into <addon>/Libs/LibForeverRecipes-1.0 (measured with LibGlass,
+# Priestly #53): every consumer repeats the non-dot entries below under
+# Libs/LibForeverRecipes-1.0/ in its own .pkgmeta.
+#
+# LICENSE deliberately ships: MIT requires the notice to travel with the code.
+
+package-as: LibForeverRecipes-1.0
+
+enable-nolib-creation: no
+
+ignore:
+  - tests
+  - Tools
+  - .github
+  - .claude
+  - .gitignore
+  - .gitattributes
+  - .pkgmeta
+  - CLAUDE.md
+  - README.md

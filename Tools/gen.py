@@ -1,0 +1,209 @@
+#!/usr/bin/env python
+r"""Write LibForeverRecipes.lua's data from the shared references.
+
+Inputs, under C:\Projects\WoW\References\Forever (newest of each by default):
+  recipes\forever-recipes-<date>.tsv  the recipe list AltStable's generator writes
+                                      from Wowhead's Forever database and the
+                                      client's own tables (id, profession, learn,
+                                      colors, makes, source, ..., reagents)
+  db\forever-spelleffect-<build>.csv  the client's SpellEffect table (wago.py):
+                                      which spells enchant an item (effect 53)
+  db\forever-itemsparse-<build>.csv   the client's ItemSparse table: the required
+                                      level of the item a recipe makes
+
+    python Tools/gen.py            # rewrite the data below the marker line
+    python Tools/gen.py --check    # exit 1 when the file would change; write nothing
+
+Facts only: ids and numbers, no names. A value the generator doesn't know (a
+new profession, a new source word, a malformed field) stops it: nothing is
+written, so a surprise in the reference never ships quietly.
+"""
+import argparse
+import csv
+import re
+import sys
+from pathlib import Path
+
+REFERENCES = Path(r"C:\Projects\WoW\References\Forever")
+LIB = Path(__file__).resolve().parent.parent / "LibForeverRecipes.lua"
+MARKER = "-- GENERATED DATA: everything below this line is written by Tools/gen.py."
+
+# The TSV names professions in English; the library keys them by skill line.
+SKILL_LINES = {
+    "Alchemy": 171, "Blacksmithing": 164, "Enchanting": 333, "Engineering": 202,
+    "Herbalism": 182, "Leatherworking": 165, "Mining": 186, "Skinning": 393,
+    "Tailoring": 197, "Cooking": 185, "First Aid": 129, "Fishing": 356,
+}
+# Where a recipe is learned, one letter each, in this order.
+SOURCES = {"trainer": "t", "vendor": "v", "drop": "d", "quest": "q", "fished": "f",
+           "pickpocketed": "p", "crafted": "c"}
+FAVOR = re.compile(r"^\d+ Merchant's Favor$")   # bought with a currency: a vendor
+ENCHANT_ITEM = 53                                # SpellEffect.Effect
+
+
+class DataError(Exception):
+    pass
+
+
+def newest(folder, pattern):
+    files = sorted(Path(folder).glob(pattern), key=lambda p: [int(x) if x.isdigit() else x
+                                                             for x in re.split(r"(\d+)", p.name)])
+    if not files:
+        raise DataError("no %s in %s" % (pattern, folder))
+    return files[-1]
+
+
+def stamp(path, prefix):
+    """The date or build in a reference's file name."""
+    return path.stem[len(prefix):]
+
+
+def read_enchants(path):
+    out = set()
+    with open(path, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            if row.get("Effect") == str(ENCHANT_ITEM):
+                out.add(int(row["SpellID"]))
+    return out
+
+
+def read_levels(path):
+    out = {}
+    with open(path, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            out[int(row["ID"])] = int(row["RequiredLevel"] or 0)
+    return out
+
+
+def sources(text, spell):
+    letters = set()
+    for word in (w.strip() for w in text.split(",")):
+        if not word:
+            continue
+        if FAVOR.match(word):
+            letters.add("v")
+        elif word in SOURCES:
+            letters.add(SOURCES[word])
+        else:
+            raise DataError("spell %d: unknown source %r" % (spell, word))
+    order = "".join(SOURCES.values())
+    return "".join(c for c in order if c in letters) or None
+
+
+def parse(tsv, enchants, levels):
+    records = {}
+    with open(tsv, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f, delimiter="\t"):
+            spell = int(row["id"])
+            if spell in records:
+                raise DataError("spell %d listed twice" % spell)
+            prof = row["profession"]
+            if prof not in SKILL_LINES:
+                raise DataError("spell %d: unknown profession %r" % (spell, prof))
+            learn = row["learn"].strip()
+            if learn == "?":
+                learn = None
+            elif re.fullmatch(r"\d+", learn):
+                learn = int(learn)
+            else:
+                raise DataError("spell %d: learn %r" % (spell, learn))
+            colors = row["colors"].strip()
+            if colors:
+                if not re.fullmatch(r"\d+/\d+/\d+/\d+", colors):
+                    raise DataError("spell %d: colors %r" % (spell, colors))
+                colors = [int(x) for x in colors.split("/")]
+            else:
+                colors = [None] * 4
+            makes = row["makes"].strip()
+            if makes and not re.fullmatch(r"\d+", makes):
+                raise DataError("spell %d: makes %r" % (spell, makes))
+            makes = int(makes) if makes else None
+            reagents = []
+            for part in row["reagents"].split():
+                m = re.fullmatch(r"(\d+)x(\d+)", part)
+                if not m:
+                    raise DataError("spell %d: reagent %r" % (spell, part))
+                reagents += [int(m.group(1)), int(m.group(2))]
+            level = levels.get(makes) if makes else None
+            records[spell] = [SKILL_LINES[prof], learn] + colors + [
+                makes, level or None, reagents or None, sources(row["source"], spell),
+                1 if spell in enchants else None]
+    return records
+
+
+def lua(value):
+    if value is None:
+        return "nil"
+    if isinstance(value, list):
+        return "{" + ",".join(lua(v) for v in value) + "}"
+    if isinstance(value, str):
+        return '"%s"' % value
+    return str(value)
+
+
+def render(records, source):
+    lines = [MARKER,
+             'refill({ tsv = "%s", spellEffect = "%s", itemSparse = "%s" }, {'
+             % (source["tsv"], source["spellEffect"], source["itemSparse"])]
+    for spell in sorted(records):
+        r = list(records[spell])
+        while r and r[-1] is None:          # trailing nils say nothing
+            r.pop()
+        lines.append("[%d]=%s," % (spell, lua(r)))
+    lines += ["})", "", "lib.ready = MINOR", ""]
+    return "\n".join(lines)
+
+
+def build(tsv, spelleffect, itemsparse):
+    records = parse(tsv, read_enchants(spelleffect), read_levels(itemsparse))
+    source = {"tsv": stamp(tsv, "forever-recipes-"),
+              "spellEffect": stamp(spelleffect, "forever-spelleffect-"),
+              "itemSparse": stamp(itemsparse, "forever-itemsparse-")}
+    return records, source
+
+
+def splice(text, data):
+    head, sep, _ = text.partition(MARKER)
+    if not sep:
+        raise DataError("the marker line is missing from %s" % LIB.name)
+    return head + data
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--check", action="store_true", help="exit 1 when the file would change")
+    ap.add_argument("--tsv")
+    ap.add_argument("--spelleffect")
+    ap.add_argument("--itemsparse")
+    ap.add_argument("--lib", default=str(LIB))
+    a = ap.parse_args(argv)
+    try:
+        tsv = Path(a.tsv) if a.tsv else newest(REFERENCES / "recipes", "forever-recipes-*.tsv")
+        se = Path(a.spelleffect) if a.spelleffect else newest(REFERENCES / "db", "forever-spelleffect-*.csv")
+        isp = Path(a.itemsparse) if a.itemsparse else newest(REFERENCES / "db", "forever-itemsparse-*.csv")
+        records, source = build(tsv, se, isp)
+        lib = Path(a.lib)
+        old = lib.read_text(encoding="utf-8")
+        new = splice(old, render(records, source))
+    except (DataError, OSError, KeyError, ValueError) as e:
+        print("gen.py: %s" % e, file=sys.stderr)
+        return 2
+    makes = sum(1 for r in records.values() if r[6])
+    enchants = sum(1 for r in records.values() if r[10])
+    print("%d recipes (%d make an item, %d enchant), from %s, SpellEffect %s, ItemSparse %s"
+          % (len(records), makes, enchants, source["tsv"], source["spellEffect"], source["itemSparse"]))
+    if a.check:
+        if new != old:
+            print("gen.py --check: %s would change" % lib.name, file=sys.stderr)
+            return 1
+        return 0
+    if new != old:
+        lib.write_text(new, encoding="utf-8", newline="\n")
+        print("wrote %s" % lib.name)
+    else:
+        print("%s unchanged" % lib.name)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

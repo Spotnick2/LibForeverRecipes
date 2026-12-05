@@ -1,0 +1,35 @@
+name: Check
+
+# The library is never packaged on its own (no TOC: the packager would stop),
+# so this is syntax and tests only. The generator's --check needs the shared
+# references on the owner's disk, so it runs locally (tests/run.ps1), not here.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lua 5.1
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1
+
+      - name: Syntax-check the Lua
+        run: |
+          count=$(find . -name '*.lua' -not -path './.git/*' | wc -l)
+          test "$count" -gt 0 || { echo "no Lua files found - the check would prove nothing"; exit 1; }
+          find . -name '*.lua' -not -path './.git/*' -print0 | xargs -0 luac5.1 -p
+
+      - name: Lua tests
+        run: lua5.1 tests/test_lib.lua
+
+      - name: Generator tests
+        run: python3 -m unittest discover -s Tools/tests -v

@@ -1,0 +1,20 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <!--
+        Embedded into a consuming addon through .pkgmeta externals, e.g.
+
+            externals:
+              Libs/LibForeverRecipes-1.0:
+                url: https://github.com/Spotnick2/LibForeverRecipes
+                tag: r1
+
+        and then loaded from that addon's TOC before any of its own files:
+
+            Libs\LibForeverRecipes-1.0\LibForeverRecipes-1.0.xml
+
+        LibStub is bundled rather than pulled separately: it is designed to be
+        embedded many times over and resolves to a single instance at runtime.
+        Only files that exist: tests/test_lib.lua loads exactly this list.
+    -->
+    <Script file="LibStub\LibStub.lua"/>
+    <Script file="LibForeverRecipes.lua"/>
+</Ui>
