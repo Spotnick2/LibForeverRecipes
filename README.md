@@ -73,7 +73,7 @@ references on the owner's machine (`C:\Projects\WoW\References\Forever`):
 
 ```
 python Tools/gen.py            # regenerate from the newest references
-python Tools/gen.py --check    # exit 1 when the data isn't the newest
+python Tools/gen.py --check    # exit 1 when the newest references change a record
 pwsh tests/run.ps1             # syntax, the Lua and Python tests, and --check
 ```
 

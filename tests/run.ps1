@@ -1,5 +1,5 @@
 # The library's checks, on the owner's machine: syntax, the Lua tests, the
-# generator's tests, and that the data matches the newest shared references.
+# generator's tests, and that the newest shared references change no record.
 #   pwsh tests\run.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -12,5 +12,5 @@ try {
     "syntax: $($files.Count) files"
     & $lua tests\test_lib.lua; if ($LASTEXITCODE) { throw 'Lua tests failed' }
     python -m unittest discover -s Tools\tests; if ($LASTEXITCODE) { throw 'generator tests failed' }
-    python Tools\gen.py --check; if ($LASTEXITCODE) { throw 'the data is not the newest references: run python Tools\gen.py' }
+    python Tools\gen.py --check; if ($LASTEXITCODE) { throw 'the newest references change the data: run python Tools\gen.py' }
 } finally { Pop-Location }
