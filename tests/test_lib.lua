@@ -122,40 +122,62 @@ variant(active + 1, "{}", true)()
 check("incomplete load refuses", not pcall(lib.Recipe, lib, 3308))
 check("incomplete load refuses Revision", not pcall(lib.Revision, lib))
 
--- 8. The released r1, frozen at its tag, and the current copy, in both orders
---    (EMBEDDED-LIBRARIES.md §8). r1 is the only release with the old reagents of
---    1266893 (2570, not 2589); the current copy alone says what an upgrade ends on.
-local R1 = "tests/fixtures/LibForeverRecipes-r1.lua"
-local function loadR1() assert(loadstring((read(R1):gsub("\r\n", "\n")), "released r1"))() end
+-- 8. Each released copy, frozen at its tag, and the current copy, in both orders
+--    (EMBEDDED-LIBRARIES.md §8). Each release is checked on a record only it has:
+--    r1 alone has 1266893's old reagents (2570, not 2589); r2 has Runecloth Bag
+--    (18405) learned at 260, before the client's numbers lowered it to 215. The
+--    current copy alone says what an upgrade ends on.
+local RELEASES = {
+    { minor = 1, spell = 1266893, what = "the old reagents",
+      old = function(r) return r.reagents[1] == 2570 end },
+    { minor = 2, spell = 18405, what = "the old learn",
+      old = function(r) return r.learn == 260 end },
+}
 local function same(a, b)
     if #a ~= #b then return false end
     for i = 1, #a do if a[i] ~= b[i] then return false end end
     return true
 end
+local function sameRecipe(a, b)
+    for k, v in pairs(a) do
+        if k ~= "reagents" and b[k] ~= v then return false end
+    end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return same(a.reagents or {}, b.reagents or {})
+end
 local alone = fresh()
-local want = { revision = alone:Revision(), tsv = alone:Source().tsv,
-               reagents = alone:Recipe(1266893).reagents }
+local want = { revision = alone:Revision(), tsv = alone:Source().tsv }
 
--- r1 first, then the current copy: a reference taken from r1 sees the new data.
-LibStub = nil
-assert(loadfile("LibStub/LibStub.lua"))()
-loadR1()
-local held = LibStub("LibForeverRecipes-1.0")
-check("r1 alone is revision 1", held:Revision() == 1, held:Revision())
-check("r1 alone has the old reagents", held:Recipe(1266893).reagents[1] == 2570)
-assert(loadfile("LibForeverRecipes.lua"))()
-check("r1 then current: one table", LibStub("LibForeverRecipes-1.0") == held)
-check("r1 then current: the current revision", held:Revision() == want.revision, held:Revision())
-check("r1 then current: the current reagents", same(held:Recipe(1266893).reagents, want.reagents))
-check("r1 then current: the current source", held:Source().tsv == want.tsv, held:Source().tsv)
+for _, rel in ipairs(RELEASES) do
+    local tag = "r" .. rel.minor
+    local file = "tests/fixtures/LibForeverRecipes-" .. tag .. ".lua"
+    local function loadRelease()
+        assert(loadstring((read(file):gsub("\r\n", "\n")), "released " .. tag))()
+    end
+    local current = alone:Recipe(rel.spell)
 
--- The current copy first, then r1: r1 changes nothing.
-held = fresh()
-loadR1()
-check("current then r1: one table", LibStub("LibForeverRecipes-1.0") == held)
-check("current then r1: the current revision", held:Revision() == want.revision, held:Revision())
-check("current then r1: the current reagents", same(held:Recipe(1266893).reagents, want.reagents))
-check("current then r1: the current source", held:Source().tsv == want.tsv, held:Source().tsv)
+    -- The release first, then the current copy: a reference taken from it sees the new data.
+    LibStub = nil
+    assert(loadfile("LibStub/LibStub.lua"))()
+    loadRelease()
+    local held = LibStub("LibForeverRecipes-1.0")
+    check(tag .. " alone is revision " .. rel.minor, held:Revision() == rel.minor, held:Revision())
+    check(tag .. " alone has " .. rel.what, rel.old(held:Recipe(rel.spell)))
+    check(tag .. " differs from the current copy", not sameRecipe(held:Recipe(rel.spell), current))
+    assert(loadfile("LibForeverRecipes.lua"))()
+    check(tag .. " then current: one table", LibStub("LibForeverRecipes-1.0") == held)
+    check(tag .. " then current: the current revision", held:Revision() == want.revision, held:Revision())
+    check(tag .. " then current: the current record", sameRecipe(held:Recipe(rel.spell), current))
+    check(tag .. " then current: the current source", held:Source().tsv == want.tsv, held:Source().tsv)
+
+    -- The current copy first, then the release: it changes nothing.
+    held = fresh()
+    loadRelease()
+    check("current then " .. tag .. ": one table", LibStub("LibForeverRecipes-1.0") == held)
+    check("current then " .. tag .. ": the current revision", held:Revision() == want.revision, held:Revision())
+    check("current then " .. tag .. ": the current record", sameRecipe(held:Recipe(rel.spell), current))
+    check("current then " .. tag .. ": the current source", held:Source().tsv == want.tsv, held:Source().tsv)
+end
 
 print(("%d passed, %d failed"):format(passed, failures))
 if failures > 0 then os.exit(1) end
