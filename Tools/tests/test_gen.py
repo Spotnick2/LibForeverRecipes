@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import gen  # noqa: E402
 
+SE_HEAD = "ID,SpellID,Effect,EffectItemType,EffectBasePointsF,Variance\n"
 TSV_HEAD = ("id\tprofession\tlearn\tcolors\tmakes\tsource\tstatus\titems\treagents"
             "\tstation\ttools\ttoolitems\tname\n")
 
@@ -23,9 +24,16 @@ class Gen(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.se = self.dir / "forever-spelleffect-1.0.0.1.csv"
-        self.se.write_text("ID,Effect,SpellID\n1,53,7\n2,24,8\n", encoding="utf-8")
+        self.effects()
         self.isp = self.dir / "forever-itemsparse-1.0.0.1.csv"
         self.isp.write_text("ID,RequiredLevel\n100,25\n101,0\n", encoding="utf-8")
+
+    def effects(self, *lines):
+        """The SpellEffect table: spell 7 enchants, spell 8 creates item 300, then lines,
+        each "spell,effect,item,base,variance"."""
+        body = ["7,53,0,0,0", "8,24,300,1,0"] + list(lines)
+        self.se.write_text(SE_HEAD + "".join("%d,%s\n" % (i, l) for i, l in enumerate(body, 1)),
+                           encoding="utf-8")
 
     def tsv(self, *rows):
         p = self.dir / "forever-recipes-2026-01-01.tsv"
@@ -38,14 +46,14 @@ class Gen(unittest.TestCase):
     def test_record(self):
         records, source = self.build(row(5))
         self.assertEqual(records[5], [186, 1, 1, 2, 3, 4, 100, 25, [200, 2, 201, 1], "t", None,
-                                      None, None, None])
+                                      None, None, None, None])
         self.assertEqual(source, {"tsv": "2026-01-01", "spellEffect": "1.0.0.1", "itemSparse": "1.0.0.1"})
 
     def test_station_and_tools(self):
         records, source = self.build(row(5, station="3", tools="162 14", toolitems="4471"),
                                      row(6, station="1"))
-        self.assertEqual(records[5][11:], [3, [162, 14], [4471]])
-        self.assertEqual(records[6][11:], [1, None, None])
+        self.assertEqual(records[5][11:], [3, [162, 14], [4471], None])
+        self.assertEqual(records[6][11:], [1, None, None, None])
         out = gen.render(records, source)
         self.assertIn("[5]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,3,{162,14},{4471}},", out)
         self.assertIn("[6]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,1},", out)
@@ -70,6 +78,40 @@ class Gen(unittest.TestCase):
         records, _ = self.build(row(7, prof="Enchanting", makes=""), row(8, prof="Enchanting", makes=""))
         self.assertEqual(records[7][10], 1)
         self.assertIsNone(records[8][10])      # no item made is not enough
+
+    def test_yield_from_create_item(self):
+        self.effects("10,24,100,5,0", "11,24,100,2,1", "12,24,100,0,0", "13,24,100,4,0",
+                     "15,24,100,3,0", "16,24,100,1,0", "17,24,100,200.0,0.0", "18,24,100,2,")
+        records, source = self.build(
+            row(10), row(11), row(12), row(13, makes="101"), row(14), row(15, makes=""),
+            row(16), row(17), row(18))
+        self.assertEqual(records[10][14], 5)
+        self.assertIsNone(records[11][14])     # a Variance: the count varies
+        self.assertIsNone(records[12][14])     # base points 0: not known
+        self.assertIsNone(records[13][14])     # the effect creates another item
+        self.assertIsNone(records[14][14])     # no Create Item effect
+        self.assertIsNone(records[15][14])     # the recipe makes no item
+        self.assertEqual(records[16][14], 1)
+        self.assertEqual(records[17][14], 200)
+        self.assertEqual(records[18][14], 2)   # an empty Variance is none
+        out = gen.render(records, source)
+        self.assertIn("[10]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,nil,nil,nil,5},", out)
+        self.assertIn("[11]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\"},", out)
+
+    def test_two_effects_creating_a_recipes_item_stop(self):
+        self.effects("10,24,100,5,0", "10,24,100,5,0", "20,24,100,1,0", "20,24,100,2,0")
+        with self.assertRaisesRegex(gen.DataError, "spell 10 creates item 100 in 2 effects"):
+            self.build(row(10))
+        records, _ = self.build(row(5))       # spell 20 is no recipe: it doesn't matter
+        self.assertIsNone(records[5][14])
+
+    def test_a_malformed_create_item_stops(self):
+        for bad in ("10,24,100,1.5,0", "10,24,100,-1,0", "10,24,100,x,0", "10,24,100,,0",
+                    "10,24,100,1,x", "10,24,100,1,-1", "10,24,100,inf,0", "10,24,100,1,nan"):
+            with self.subTest(bad=bad):
+                self.effects(bad)
+                with self.assertRaises(gen.DataError):
+                    self.build(row(5))
 
     def test_level_zero_and_unknown_are_nil(self):
         records, _ = self.build(row(5, makes="101"), row(6, makes="999"))

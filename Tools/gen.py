@@ -8,7 +8,9 @@ Inputs, under C:\Projects\WoW\References\Forever (newest of each by default):
                                       colors, makes, source, ..., reagents, station,
                                       tools, toolitems)
   db\forever-spelleffect-<build>.csv  the client's SpellEffect table (wago.py):
-                                      which spells enchant an item (effect 53)
+                                      which spells enchant an item (effect 53),
+                                      and how many items a recipe makes
+                                      (effect 24's base points)
   db\forever-itemsparse-<build>.csv   the client's ItemSparse table: the required
                                       level of the item a recipe makes
 
@@ -44,6 +46,7 @@ SOURCES = {"trainer": "t", "vendor": "v", "drop": "d", "quest": "q", "fished": "
            "pickpocketed": "p", "crafted": "c"}
 FAVOR = re.compile(r"^\d+ Merchant's Favor$")   # bought with a currency: a vendor
 ENCHANT_ITEM = 53                                # SpellEffect.Effect
+CREATE_ITEM = 24                                 # SpellEffect.Effect
 # The line render() writes for Source(), which opens the records' table.
 # The TSV's columns this generator reads: a TSV without one stops it.
 COLUMNS = ("id", "profession", "learn", "colors", "makes", "source", "reagents",
@@ -76,6 +79,44 @@ def read_enchants(path):
             if row.get("Effect") == str(ENCHANT_ITEM):
                 out.add(int(row["SpellID"]))
     return out
+
+
+def number(text, what):
+    try:
+        value = float(text)
+    except ValueError:
+        raise DataError("%s %r" % (what, text))
+    if not 0 <= value < float("inf"):
+        raise DataError("%s %r" % (what, text))
+    return value
+
+
+def read_yields(path):
+    """{(spell, item): [count, ...]} from the Create Item effects, one entry per effect:
+    the count when it is fixed and known, else None. A nonzero Variance makes it vary;
+    base points 0 can't be the count made, so it isn't known."""
+    out = {}
+    with open(path, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            if row.get("Effect") != str(CREATE_ITEM):
+                continue
+            key = (int(row["SpellID"]), int(row["EffectItemType"]))
+            base = number(row["EffectBasePointsF"], "spell %d: base points" % key[0])
+            variance = number(row["Variance"] or "0", "spell %d: variance" % key[0])
+            if base != int(base):
+                raise DataError("spell %d: base points %r" % (key[0], row["EffectBasePointsF"]))
+            out.setdefault(key, []).append(int(base) if base >= 1 and variance == 0 else None)
+    return out
+
+
+def recipe_yield(yields, spell, makes):
+    """How many of its item a recipe makes, or None. Two effects creating a recipe's
+    item stop the generator: which one counts is not known. (Spell 423212, no recipe,
+    has two on 71309.)"""
+    counts = yields.get((spell, makes), [None]) if makes else [None]
+    if len(counts) > 1:
+        raise DataError("spell %d creates item %d in %d effects" % (spell, makes, len(counts)))
+    return counts[0]
 
 
 def read_levels(path):
@@ -112,7 +153,7 @@ def ids(text, spell, column, one=False):
     return values or None
 
 
-def parse(tsv, enchants, levels):
+def parse(tsv, enchants, levels, yields):
     records = {}
     with open(tsv, encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
@@ -161,7 +202,8 @@ def parse(tsv, enchants, levels):
                 1 if spell in enchants else None,
                 ids(row["station"], spell, "station", one=True),
                 ids(row["tools"], spell, "tools"),
-                ids(row["toolitems"], spell, "toolitems")]
+                ids(row["toolitems"], spell, "toolitems"),
+                recipe_yield(yields, spell, makes)]
     return records
 
 
@@ -189,7 +231,8 @@ def render(records, source):
 
 
 def build(tsv, spelleffect, itemsparse):
-    records = parse(tsv, read_enchants(spelleffect), read_levels(itemsparse))
+    records = parse(tsv, read_enchants(spelleffect), read_levels(itemsparse),
+                    read_yields(spelleffect))
     source = {"tsv": stamp(tsv, "forever-recipes-"),
               "spellEffect": stamp(spelleffect, "forever-spelleffect-"),
               "itemSparse": stamp(itemsparse, "forever-itemsparse-")}
@@ -231,9 +274,11 @@ def main(argv=None):
     enchants = sum(1 for r in records.values() if r[10])
     stations = sum(1 for r in records.values() if r[11])
     tools = sum(1 for r in records.values() if r[12] or r[13])
-    print("%d recipes (%d make an item, %d enchant, %d need a station, %d a tool), "
-          "from %s, SpellEffect %s, ItemSparse %s"
-          % (len(records), makes, enchants, stations, tools, source["tsv"], source["spellEffect"], source["itemSparse"]))
+    yields = sum(1 for r in records.values() if r[14])
+    print("%d recipes (%d make an item, %d of them a known count; %d enchant, %d need a "
+          "station, %d a tool), from %s, SpellEffect %s, ItemSparse %s"
+          % (len(records), makes, yields, enchants, stations, tools, source["tsv"],
+             source["spellEffect"], source["itemSparse"]))
     if a.check:
         if records_only(new) != records_only(old):
             print("gen.py --check: %s's data would change" % lib.name, file=sys.stderr)

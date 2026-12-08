@@ -99,6 +99,27 @@ check("stations counted", stations == 982, stations)
 check("tools counted", tooled == 797, tooled)
 check("tool items counted", itemed == 4, itemed)
 
+-- Yields: Smelt Gold makes 1 bar; Crafted Light Shot (3920) makes 200; Coarse
+-- Dynamite (3931) has a Variance, so its count varies; Minor Wizard Oil (25124)
+-- has base points 0, so its count isn't known; Disenchant makes no item.
+check("Smelt Gold makes one", smelt and smelt.yield == 1, smelt and smelt.yield)
+local shot = lib:Recipe(3920)
+check("Crafted Light Shot makes 200", shot and shot.yield == 200, shot and shot.yield)
+check("a varying count is nil", lib:Recipe(3931).makes == 4365 and lib:Recipe(3931).yield == nil)
+check("an unknown count is nil", lib:Recipe(25124).makes == 20744 and lib:Recipe(25124).yield == nil)
+check("no item, no yield", dis and dis.yield == nil)
+local yielded, many, stray = 0, 0, 0
+for _, r in lib:Recipes() do
+    if r.yield then
+        yielded = yielded + 1
+        if r.yield > 1 then many = many + 1 end
+        if not r.makes or r.yield ~= math.floor(r.yield) then stray = stray + 1 end
+    end
+end
+check("yields counted", yielded == 1920, yielded)
+check("yields above one counted", many == 88, many)
+check("a yield is a whole count of an item made", stray == 0, stray)
+
 -- 3. Results are copies: a consumer can't corrupt the shared data.
 smelt.reagents[1] = 0
 check("Recipe returns a copy", lib:Recipe(3308).reagents[1] == 2776)
@@ -154,8 +175,8 @@ check("incomplete load refuses Revision", not pcall(lib.Revision, lib))
 --    (EMBEDDED-LIBRARIES.md §8). Each release is checked on a record only it has:
 --    r1 alone has 1266893's old reagents (2570, not 2589); r2 has Runecloth Bag
 --    (18405) learned at 260, before the client's numbers lowered it to 215; r3
---    has Explosive Sheep (3955) with no station. The current copy alone says
---    what an upgrade ends on.
+--    has Explosive Sheep (3955) with no station; r4 has Crafted Light Shot (3920)
+--    with no yield. The current copy alone says what an upgrade ends on.
 local RELEASES = {
     { minor = 1, spell = 1266893, what = "the old reagents",
       old = function(r) return r.reagents[1] == 2570 end },
@@ -163,6 +184,8 @@ local RELEASES = {
       old = function(r) return r.learn == 260 end },
     { minor = 3, spell = 3955, what = "no station",
       old = function(r) return r.station == nil and r.tools == nil end },
+    { minor = 4, spell = 3920, what = "no yield",
+      old = function(r) return r.yield == nil and r.makes == 8067 end },
 }
 local function same(a, b)
     if #a ~= #b then return false end
