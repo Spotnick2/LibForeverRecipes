@@ -99,26 +99,41 @@ check("stations counted", stations == 982, stations)
 check("tools counted", tooled == 797, tooled)
 check("tool items counted", itemed == 4, itemed)
 
--- Yields: Smelt Gold makes 1 bar; Crafted Light Shot (3920) makes 200; Coarse
--- Dynamite (3931) has a Variance, so its count varies; Minor Wizard Oil (25124)
--- has base points 0, so its count isn't known; Disenchant makes no item.
-check("Smelt Gold makes one", smelt and smelt.yield == 1, smelt and smelt.yield)
+-- Yields, as GetRecipeSchematic gave them on 71309 (docs/FOREVER-PROBE.md): Smelt
+-- Gold makes 1 bar; Crafted Light Shot (3920) makes 200; Minor Wizard Oil (25124),
+-- base points 0, makes 1; Coarse Dynamite (3931) makes 1 to 3 and 3946 makes 1
+-- to 5, each with no yield; Disenchant makes no item.
+check("Smelt Gold makes one", smelt and smelt.yield == 1 and smelt.yieldrange == nil, smelt and smelt.yield)
 local shot = lib:Recipe(3920)
 check("Crafted Light Shot makes 200", shot and shot.yield == 200, shot and shot.yield)
-check("a varying count is nil", lib:Recipe(3931).makes == 4365 and lib:Recipe(3931).yield == nil)
-check("an unknown count is nil", lib:Recipe(25124).makes == 20744 and lib:Recipe(25124).yield == nil)
-check("no item, no yield", dis and dis.yield == nil)
-local yielded, many, stray = 0, 0, 0
+check("base points 0 make one", lib:Recipe(25124).makes == 20744 and lib:Recipe(25124).yield == 1)
+local dyn = lib:Recipe(3931)
+check("a varying count has no yield", dyn.makes == 4365 and dyn.yield == nil)
+check("a varying count's range", dyn.yieldrange and #dyn.yieldrange == 2
+      and dyn.yieldrange[1] == 1 and dyn.yieldrange[2] == 3)
+local wide = lib:Recipe(3946).yieldrange
+check("a wider range", wide and wide[1] == 1 and wide[2] == 5)
+check("no item, no yield", dis and dis.yield == nil and dis.yieldrange == nil)
+local yielded, many, ranged, stray = 0, 0, 0, 0
 for _, r in lib:Recipes() do
     if r.yield then
         yielded = yielded + 1
         if r.yield > 1 then many = many + 1 end
-        if not r.makes or r.yield ~= math.floor(r.yield) then stray = stray + 1 end
+        if not r.makes or r.yield < 1 or r.yield ~= math.floor(r.yield) or r.yieldrange then
+            stray = stray + 1
+        end
+    elseif r.yieldrange then
+        ranged = ranged + 1
+        local lo, hi = r.yieldrange[1], r.yieldrange[2]
+        if not r.makes or #r.yieldrange ~= 2 or lo < 1 or lo >= hi then stray = stray + 1 end
+    elseif r.makes then
+        stray = stray + 1          -- every recipe that makes an item has one or the other
     end
 end
-check("yields counted", yielded == 1920, yielded)
+check("yields counted", yielded == 1993, yielded)
 check("yields above one counted", many == 88, many)
-check("a yield is a whole count of an item made", stray == 0, stray)
+check("ranges counted", ranged == 7, ranged)
+check("each item made has a whole count or a range, never both", stray == 0, stray)
 
 -- 3. Results are copies: a consumer can't corrupt the shared data.
 smelt.reagents[1] = 0
@@ -127,6 +142,8 @@ sheep.tools[1] = 0
 check("Recipe copies tools", lib:Recipe(3955).tools[1] == 162)
 fire.toolitems[1] = 0
 check("Recipe copies tool items", lib:Recipe(818).toolitems[1] == 4471)
+dyn.yieldrange[1] = 0
+check("Recipe copies the yield range", lib:Recipe(3931).yieldrange[1] == 1)
 makers[1] = 0
 check("Makers returns a copy", lib:Makers(3577)[1] == 3308)
 
@@ -229,6 +246,9 @@ for _, rel in ipairs(RELEASES) do
     local sheepNow = held:Recipe(3955)
     check(tag .. " then current: a kept Recipe can't change the data",
           sheepNow.tools[1] == 162 and sheepNow.reagents[1] == 4382)
+    for _, list in pairs(kept(held, 3931)) do if type(list) == "table" then list[1] = 0 end end
+    check(tag .. " then current: a kept Recipe can't change a yield range",
+          held:Recipe(3931).yieldrange[1] == 1)
     check(tag .. " then current: the current revision", held:Revision() == want.revision, held:Revision())
     check(tag .. " then current: the current record", sameRecipe(held:Recipe(rel.spell), current))
     check(tag .. " then current: the current source", held:Source().tsv == want.tsv, held:Source().tsv)

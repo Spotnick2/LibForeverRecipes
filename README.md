@@ -18,7 +18,8 @@ For each recipe spell it holds:
 | `station` | the spell focus it needs (1 Anvil, 2 Loom, 3 Forge, ...), or nil |
 | `tools` | `{ category, ... }`: the totem categories of the tools it needs (Blacksmith Hammer, Arclight Spanner, the Runed rods, ...), or nil |
 | `toolitems` | `{ item, ... }`: the items it needs as a tool (Flint and Tinder), or nil |
-| `yield` | how many of `makes` one craft makes (1, 5, 200, ...), or nil when the count varies or isn't known |
+| `yield` | how many of `makes` one craft makes (1, 5, 200, ...), or nil when the count varies |
+| `yieldrange` | `{ min, max }` when the count varies (Coarse Dynamite: `{ 1, 3 }`), or nil |
 
 Ids and numbers only, no names: the client gives those in the player's own language
 (`C_Item.GetItemNameByID`, `C_Spell.GetSpellName`). A station's and a tool category's names are
@@ -37,6 +38,7 @@ externals:
 ignore:
   - Libs/LibForeverRecipes-1.0/tests
   - Libs/LibForeverRecipes-1.0/Tools
+  - Libs/LibForeverRecipes-1.0/docs
   - Libs/LibForeverRecipes-1.0/CLAUDE.md
   - Libs/LibForeverRecipes-1.0/README.md
 ```
@@ -74,13 +76,18 @@ references on the owner's machine (`C:\Projects\WoW\References\Forever`):
 - `recipes\forever-recipes-<date>.tsv`, AltStable's recipe list (from Wowhead's Forever database
   and the client's own tables), stations and tools included;
 - `db\forever-spelleffect-<build>.csv` (which spells enchant an item: effect 53; how many items
-  a recipe makes: effect 24's base points) and `db\forever-itemsparse-<build>.csv` (required
+  a recipe makes: effect 24, Create Item) and `db\forever-itemsparse-<build>.csv` (required
   levels), the client's own tables from wago.tools.
 
-A recipe's `yield` is its Create Item effect's base points, for the item it makes. It is nil
-when that effect has a Variance (the count varies: 7 Engineering recipes on 71309, such as
-Coarse Dynamite), when its base points are 0 (73: 43 Engineering, 29 Enchanting such as Minor
-Wizard Oil, 1 Cooking), or when the recipe has no such effect: the library never guesses a count.
+A recipe's count comes from its Create Item effect for the item it makes, by the rule the
+client's own `C_TradeSkillUI.GetRecipeSchematic` gave for all 2,000 such recipes on 71309
+(`docs/FOREVER-PROBE.md`):
+- no Variance: `yield` is the base points, and base points 0 make 1;
+- a Variance: `yield` is nil, and `yieldrange` is base × (1 − Variance / 2) to
+  base × (1 + Variance / 2): 7 Engineering recipes, such as Coarse Dynamite, 1 to 3. The client
+  gives the bounds, not how the count falls between them, so the library doesn't pick one.
+
+A recipe with neither makes no item, or has no Create Item effect for it.
 
 ```
 python Tools/gen.py            # regenerate from the newest references

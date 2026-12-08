@@ -10,7 +10,7 @@ Inputs, under C:\Projects\WoW\References\Forever (newest of each by default):
   db\forever-spelleffect-<build>.csv  the client's SpellEffect table (wago.py):
                                       which spells enchant an item (effect 53),
                                       and how many items a recipe makes
-                                      (effect 24's base points)
+                                      (effect 24, Create Item)
   db\forever-itemsparse-<build>.csv   the client's ItemSparse table: the required
                                       level of the item a recipe makes
 
@@ -108,9 +108,8 @@ def number(text, what):
 
 
 def read_yields(path):
-    """{(spell, item): [count, ...]} from the Create Item effects, one entry per effect:
-    the count when it is fixed and known, else None. A nonzero Variance makes it vary;
-    base points 0 can't be the count made, so it isn't known."""
+    """{(spell, item): [(base, variance), ...]} from the Create Item effects, one entry
+    per effect. recipe_yield reads them for the recipes only."""
     out = {}
     for row in table_rows(path, ("SpellID", "Effect", "EffectItemType", "EffectBasePointsF",
                                  "Variance")):
@@ -121,18 +120,38 @@ def read_yields(path):
         variance = number(row["Variance"] or "0", "spell %d: variance" % key[0])
         if base != int(base):
             raise DataError("spell %d: base points %r" % (key[0], row["EffectBasePointsF"]))
-        out.setdefault(key, []).append(int(base) if base >= 1 and variance == 0 else None)
+        out.setdefault(key, []).append((int(base), variance))
     return out
 
 
+def whole(value, spell):
+    """A range bound: the client gives whole counts, so a bound far from one stops it."""
+    n = round(value)
+    if abs(value - n) > 1e-3 or n < 1:
+        raise DataError("spell %d: a range bound of %r" % (spell, value))
+    return int(n)
+
+
 def recipe_yield(yields, spell, makes):
-    """How many of its item a recipe makes, or None. Two effects creating a recipe's
-    item stop the generator: which one counts is not known. (Spell 423212, no recipe,
-    has two on 71309.)"""
-    counts = yields.get((spell, makes), [None]) if makes else [None]
-    if len(counts) > 1:
-        raise DataError("spell %d creates item %d in %d effects" % (spell, makes, len(counts)))
-    return counts[0]
+    """(yield, yieldrange) for a recipe: how many of its item one craft makes, and
+    [min, max] when that varies, as GetRecipeSchematic gave them for every recipe on
+    71309 (docs/FOREVER-PROBE.md):
+      - no Variance: base points are the count, and base points 0 make 1;
+      - a Variance: no yield, and the range base x (1 -/+ Variance / 2).
+    (None, None) when the recipe makes no item or has no Create Item effect for it.
+    Two effects creating a recipe's item stop the generator: which one counts is not
+    known (spell 423212, no recipe, has two on 71309). So does a range that was never
+    measured: a bound that isn't a whole count, or below 1 (base points 0 with a
+    Variance)."""
+    effects = yields.get((spell, makes), []) if makes else []
+    if len(effects) > 1:
+        raise DataError("spell %d creates item %d in %d effects" % (spell, makes, len(effects)))
+    if not effects:
+        return None, None
+    base, variance = effects[0]
+    if variance == 0:
+        return max(base, 1), None
+    return None, [whole(base * (1 - variance / 2), spell), whole(base * (1 + variance / 2), spell)]
 
 
 def read_levels(path):
@@ -217,8 +236,7 @@ def parse(tsv, enchants, levels, yields):
                 1 if spell in enchants else None,
                 ids(row["station"], spell, "station", one=True),
                 ids(row["tools"], spell, "tools"),
-                ids(row["toolitems"], spell, "toolitems"),
-                recipe_yield(yields, spell, makes)]
+                ids(row["toolitems"], spell, "toolitems")] + list(recipe_yield(yields, spell, makes))
     return records
 
 
@@ -290,9 +308,10 @@ def main(argv=None):
     stations = sum(1 for r in records.values() if r[11])
     tools = sum(1 for r in records.values() if r[12] or r[13])
     yields = sum(1 for r in records.values() if r[14])
-    print("%d recipes (%d make an item, %d of them a known count; %d enchant, %d need a "
+    ranges = sum(1 for r in records.values() if r[15])
+    print("%d recipes (%d make an item: %d a known count, %d a range; %d enchant, %d need a "
           "station, %d a tool), from %s, SpellEffect %s, ItemSparse %s"
-          % (len(records), makes, yields, enchants, stations, tools, source["tsv"],
+          % (len(records), makes, yields, ranges, enchants, stations, tools, source["tsv"],
              source["spellEffect"], source["itemSparse"]))
     if a.check:
         if records_only(new) != records_only(old):

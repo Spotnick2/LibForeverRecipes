@@ -46,14 +46,14 @@ class Gen(unittest.TestCase):
     def test_record(self):
         records, source = self.build(row(5))
         self.assertEqual(records[5], [186, 1, 1, 2, 3, 4, 100, 25, [200, 2, 201, 1], "t", None,
-                                      None, None, None, None])
+                                      None, None, None, None, None])
         self.assertEqual(source, {"tsv": "2026-01-01", "spellEffect": "1.0.0.1", "itemSparse": "1.0.0.1"})
 
     def test_station_and_tools(self):
         records, source = self.build(row(5, station="3", tools="162 14", toolitems="4471"),
                                      row(6, station="1"))
-        self.assertEqual(records[5][11:], [3, [162, 14], [4471], None])
-        self.assertEqual(records[6][11:], [1, None, None, None])
+        self.assertEqual(records[5][11:], [3, [162, 14], [4471], None, None])
+        self.assertEqual(records[6][11:], [1, None, None, None, None])
         out = gen.render(records, source)
         self.assertIn("[5]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,3,{162,14},{4471}},", out)
         self.assertIn("[6]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,1},", out)
@@ -80,30 +80,47 @@ class Gen(unittest.TestCase):
         self.assertIsNone(records[8][10])      # no item made is not enough
 
     def test_yield_from_create_item(self):
+        # The rule GetRecipeSchematic gave for every recipe on 71309 (docs/FOREVER-PROBE.md).
         self.effects("10,24,100,5,0", "11,24,100,2,1", "12,24,100,0,0", "13,24,100,4,0",
-                     "15,24,100,3,0", "16,24,100,1,0", "17,24,100,200.0,0.0", "18,24,100,2,")
+                     "15,24,100,3,0", "16,24,100,1,0", "17,24,100,200.0,0.0", "18,24,100,2,",
+                     "19,24,100,3,0.66666668653", "20,24,100,3,1.33333337307")
         records, source = self.build(
             row(10), row(11), row(12), row(13, makes="101"), row(14), row(15, makes=""),
-            row(16), row(17), row(18))
-        self.assertEqual(records[10][14], 5)
-        self.assertIsNone(records[11][14])     # a Variance: the count varies
-        self.assertIsNone(records[12][14])     # base points 0: not known
-        self.assertIsNone(records[13][14])     # the effect creates another item
-        self.assertIsNone(records[14][14])     # no Create Item effect
-        self.assertIsNone(records[15][14])     # the recipe makes no item
-        self.assertEqual(records[16][14], 1)
-        self.assertEqual(records[17][14], 200)
-        self.assertEqual(records[18][14], 2)   # an empty Variance is none
+            row(16), row(17), row(18), row(19), row(20))
+        y = {spell: tuple(r[14:]) for spell, r in records.items()}
+        self.assertEqual(y[10], (5, None))
+        self.assertEqual(y[11], (None, [1, 3]))  # a Variance: base x (1 -/+ V/2), no count
+        self.assertEqual(y[12], (1, None))       # base points 0 make 1
+        self.assertEqual(y[13], (None, None))    # the effect creates another item
+        self.assertEqual(y[14], (None, None))    # no Create Item effect
+        self.assertEqual(y[15], (None, None))    # the recipe makes no item
+        self.assertEqual(y[16], (1, None))
+        self.assertEqual(y[17], (200, None))
+        self.assertEqual(y[18], (2, None))       # an empty Variance is none
+        self.assertEqual(y[19], (None, [2, 4]))  # the client's float rounds to whole counts
+        self.assertEqual(y[20], (None, [1, 5]))
         out = gen.render(records, source)
         self.assertIn("[10]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,nil,nil,nil,5},", out)
-        self.assertIn("[11]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\"},", out)
+        self.assertIn("[11]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,nil,nil,nil,nil,{1,3}},", out)
+        self.assertIn("[14]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\"},", out)
+
+    def test_an_unmeasured_range_stops(self):
+        # Never measured: base points 0 with a Variance, a bound that isn't a whole count,
+        # and a range reaching below one item.
+        for bad in ("10,24,100,0,1", "10,24,100,3,0.5", "10,24,100,2,2", "10,24,100,1,3"):
+            with self.subTest(bad=bad):
+                self.effects(bad)
+                with self.assertRaises(gen.DataError):
+                    self.build(row(10))
+        self.effects("20,24,100,0,1", "21,24,100,3,0.5")  # not recipes: they don't matter
+        self.build(row(5))
 
     def test_two_effects_creating_a_recipes_item_stop(self):
         self.effects("10,24,100,5,0", "10,24,100,5,0", "20,24,100,1,0", "20,24,100,2,0")
         with self.assertRaisesRegex(gen.DataError, "spell 10 creates item 100 in 2 effects"):
             self.build(row(10))
         records, _ = self.build(row(5))       # spell 20 is no recipe: it doesn't matter
-        self.assertIsNone(records[5][14])
+        self.assertEqual(records[5][14:], [None, None])
 
     def test_a_short_or_long_table_row_stops(self):
         # Codex on #10: a row cut before Effect vanished, and one cut before its Variance
