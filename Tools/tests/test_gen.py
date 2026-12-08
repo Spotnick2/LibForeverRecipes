@@ -105,6 +105,29 @@ class Gen(unittest.TestCase):
         records, _ = self.build(row(5))       # spell 20 is no recipe: it doesn't matter
         self.assertIsNone(records[5][14])
 
+    def test_a_short_or_long_table_row_stops(self):
+        # Codex on #10: a row cut before Effect vanished, and one cut before its Variance
+        # read as a fixed count. A present, empty Variance cell is still none (above).
+        for bad in ("10", "10,24,100,2", "10,24,100,2,1,extra"):
+            with self.subTest(bad=bad):
+                self.effects(bad)
+                with self.assertRaisesRegex(gen.DataError, "line 4: not one cell per column"):
+                    self.build(row(10))
+        self.effects()
+        self.isp.write_text("ID,RequiredLevel\n100,25\n101\n", encoding="utf-8")
+        with self.assertRaisesRegex(gen.DataError, "itemsparse.*line 3: not one cell"):
+            self.build(row(5))
+
+    def test_a_table_without_a_column_it_reads_stops(self):
+        self.se.write_text("ID,SpellID,Effect,EffectItemType,EffectBasePointsF\n1,10,24,100,2\n",
+                           encoding="utf-8")
+        with self.assertRaisesRegex(gen.DataError, "lacks the column.*Variance"):
+            self.build(row(10))
+        self.effects()
+        self.isp.write_text("ID\n100\n", encoding="utf-8")
+        with self.assertRaisesRegex(gen.DataError, "lacks the column.*RequiredLevel"):
+            self.build(row(5))
+
     def test_a_malformed_create_item_stops(self):
         for bad in ("10,24,100,1.5,0", "10,24,100,-1,0", "10,24,100,x,0", "10,24,100,,0",
                     "10,24,100,1,x", "10,24,100,1,-1", "10,24,100,inf,0", "10,24,100,1,nan"):

@@ -72,12 +72,28 @@ def stamp(path, prefix):
     return path.stem[len(prefix):]
 
 
+def table_rows(path, columns):
+    """A client table's rows, as dicts. A header without one of columns stops it, and so
+    does a row with fewer or more cells than the header: a short row's missing cells read
+    as None, which would drop the row or read a missing Variance as none (Codex on #10).
+    A present, empty cell is kept as ""."""
+    with open(path, encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        missing = [c for c in columns if c not in (reader.fieldnames or [])]
+        if missing:
+            raise DataError("%s lacks the column(s) %s" % (Path(path).name, ", ".join(missing)))
+        for row in reader:
+            if None in row or any(v is None for v in row.values()):
+                raise DataError("%s line %d: not one cell per column"
+                                % (Path(path).name, reader.line_num))
+            yield row
+
+
 def read_enchants(path):
     out = set()
-    with open(path, encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f):
-            if row.get("Effect") == str(ENCHANT_ITEM):
-                out.add(int(row["SpellID"]))
+    for row in table_rows(path, ("SpellID", "Effect")):
+        if row["Effect"] == str(ENCHANT_ITEM):
+            out.add(int(row["SpellID"]))
     return out
 
 
@@ -96,16 +112,16 @@ def read_yields(path):
     the count when it is fixed and known, else None. A nonzero Variance makes it vary;
     base points 0 can't be the count made, so it isn't known."""
     out = {}
-    with open(path, encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f):
-            if row.get("Effect") != str(CREATE_ITEM):
-                continue
-            key = (int(row["SpellID"]), int(row["EffectItemType"]))
-            base = number(row["EffectBasePointsF"], "spell %d: base points" % key[0])
-            variance = number(row["Variance"] or "0", "spell %d: variance" % key[0])
-            if base != int(base):
-                raise DataError("spell %d: base points %r" % (key[0], row["EffectBasePointsF"]))
-            out.setdefault(key, []).append(int(base) if base >= 1 and variance == 0 else None)
+    for row in table_rows(path, ("SpellID", "Effect", "EffectItemType", "EffectBasePointsF",
+                                 "Variance")):
+        if row["Effect"] != str(CREATE_ITEM):
+            continue
+        key = (int(row["SpellID"]), int(row["EffectItemType"]))
+        base = number(row["EffectBasePointsF"], "spell %d: base points" % key[0])
+        variance = number(row["Variance"] or "0", "spell %d: variance" % key[0])
+        if base != int(base):
+            raise DataError("spell %d: base points %r" % (key[0], row["EffectBasePointsF"]))
+        out.setdefault(key, []).append(int(base) if base >= 1 and variance == 0 else None)
     return out
 
 
@@ -121,9 +137,8 @@ def recipe_yield(yields, spell, makes):
 
 def read_levels(path):
     out = {}
-    with open(path, encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f):
-            out[int(row["ID"])] = int(row["RequiredLevel"] or 0)
+    for row in table_rows(path, ("ID", "RequiredLevel")):
+        out[int(row["ID"])] = int(row["RequiredLevel"] or 0)
     return out
 
 
