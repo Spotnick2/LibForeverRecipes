@@ -75,9 +75,37 @@ end
 check("every recipe iterates", n == 2211, n)
 check("enchantments counted", enchants == 169, enchants)
 
+-- Stations and tools: Explosive Sheep needs an anvil (spell focus 1) and two
+-- tools (totem categories 162, 14) in the client's order; Basic Campfire needs
+-- Flint and Tinder (item 4471); Smelt Copper needs a forge (3) and no tool.
+local sheep = lib:Recipe(3955)
+check("Explosive Sheep's station", sheep and sheep.station == 1, sheep and sheep.station)
+check("Explosive Sheep's tools", sheep and sheep.tools and #sheep.tools == 2
+      and sheep.tools[1] == 162 and sheep.tools[2] == 14)
+check("Explosive Sheep needs no tool item", sheep and sheep.toolitems == nil)
+local fire = lib:Recipe(818)
+check("Basic Campfire's tool item", fire and fire.toolitems and #fire.toolitems == 1
+      and fire.toolitems[1] == 4471)
+check("Basic Campfire needs no station or tool", fire and fire.station == nil and fire.tools == nil)
+local copper = lib:Recipe(2657)
+check("Smelt Copper's station", copper and copper.station == 3 and copper.tools == nil)
+local stations, tooled, itemed = 0, 0, 0
+for _, r in lib:Recipes() do
+    if r.station then stations = stations + 1 end
+    if r.tools then tooled = tooled + 1 end
+    if r.toolitems then itemed = itemed + 1 end
+end
+check("stations counted", stations == 982, stations)
+check("tools counted", tooled == 797, tooled)
+check("tool items counted", itemed == 4, itemed)
+
 -- 3. Results are copies: a consumer can't corrupt the shared data.
 smelt.reagents[1] = 0
 check("Recipe returns a copy", lib:Recipe(3308).reagents[1] == 2776)
+sheep.tools[1] = 0
+check("Recipe copies tools", lib:Recipe(3955).tools[1] == 162)
+fire.toolitems[1] = 0
+check("Recipe copies tool items", lib:Recipe(818).toolitems[1] == 4471)
 makers[1] = 0
 check("Makers returns a copy", lib:Makers(3577)[1] == 3308)
 
@@ -125,13 +153,16 @@ check("incomplete load refuses Revision", not pcall(lib.Revision, lib))
 -- 8. Each released copy, frozen at its tag, and the current copy, in both orders
 --    (EMBEDDED-LIBRARIES.md §8). Each release is checked on a record only it has:
 --    r1 alone has 1266893's old reagents (2570, not 2589); r2 has Runecloth Bag
---    (18405) learned at 260, before the client's numbers lowered it to 215. The
---    current copy alone says what an upgrade ends on.
+--    (18405) learned at 260, before the client's numbers lowered it to 215; r3
+--    has Explosive Sheep (3955) with no station. The current copy alone says
+--    what an upgrade ends on.
 local RELEASES = {
     { minor = 1, spell = 1266893, what = "the old reagents",
       old = function(r) return r.reagents[1] == 2570 end },
     { minor = 2, spell = 18405, what = "the old learn",
       old = function(r) return r.learn == 260 end },
+    { minor = 3, spell = 3955, what = "no station",
+      old = function(r) return r.station == nil and r.tools == nil end },
 }
 local function same(a, b)
     if #a ~= #b then return false end
@@ -140,10 +171,12 @@ local function same(a, b)
 end
 local function sameRecipe(a, b)
     for k, v in pairs(a) do
-        if k ~= "reagents" and b[k] ~= v then return false end
+        if type(v) == "table" then
+            if type(b[k]) ~= "table" or not same(v, b[k]) then return false end
+        elseif b[k] ~= v then return false end
     end
     for k in pairs(b) do if a[k] == nil then return false end end
-    return same(a.reagents or {}, b.reagents or {})
+    return true
 end
 local alone = fresh()
 local want = { revision = alone:Revision(), tsv = alone:Source().tsv }

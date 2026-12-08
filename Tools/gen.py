@@ -5,7 +5,8 @@ Inputs, under C:\Projects\WoW\References\Forever (newest of each by default):
   recipes\forever-recipes-<date>.tsv  the recipe list AltStable's generator writes
                                       from Wowhead's Forever database and the
                                       client's own tables (id, profession, learn,
-                                      colors, makes, source, ..., reagents)
+                                      colors, makes, source, ..., reagents, station,
+                                      tools, toolitems)
   db\forever-spelleffect-<build>.csv  the client's SpellEffect table (wago.py):
                                       which spells enchant an item (effect 53)
   db\forever-itemsparse-<build>.csv   the client's ItemSparse table: the required
@@ -44,6 +45,9 @@ SOURCES = {"trainer": "t", "vendor": "v", "drop": "d", "quest": "q", "fished": "
 FAVOR = re.compile(r"^\d+ Merchant's Favor$")   # bought with a currency: a vendor
 ENCHANT_ITEM = 53                                # SpellEffect.Effect
 # The line render() writes for Source(), which opens the records' table.
+# The TSV's columns this generator reads: a TSV without one stops it.
+COLUMNS = ("id", "profession", "learn", "colors", "makes", "source", "reagents",
+           "station", "tools", "toolitems")
 SOURCE_LINE = re.compile(r'^refill\(\{ tsv = "[^"]*", spellEffect = "[^"]*", '
                          r'itemSparse = "[^"]*" \}, \{$', re.M)
 
@@ -97,10 +101,25 @@ def sources(text, spell):
     return "".join(c for c in order if c in letters) or None
 
 
+def ids(text, spell, column, one=False):
+    """Ids separated by single spaces, or None when empty. one: at most one id."""
+    parts = text.split(" ") if text else []
+    if not all(re.fullmatch(r"[1-9]\d*", p) for p in parts) or (one and len(parts) > 1):
+        raise DataError("spell %d: %s %r" % (spell, column, text))
+    values = [int(p) for p in parts]
+    if one:
+        return values[0] if values else None
+    return values or None
+
+
 def parse(tsv, enchants, levels):
     records = {}
     with open(tsv, encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f, delimiter="\t"):
+        reader = csv.DictReader(f, delimiter="\t")
+        missing = [c for c in COLUMNS if c not in (reader.fieldnames or [])]
+        if missing:
+            raise DataError("%s lacks the column(s) %s" % (Path(tsv).name, ", ".join(missing)))
+        for row in reader:
             spell = int(row["id"])
             if spell in records:
                 raise DataError("spell %d listed twice" % spell)
@@ -134,7 +153,10 @@ def parse(tsv, enchants, levels):
             level = levels.get(makes) if makes else None
             records[spell] = [SKILL_LINES[prof], learn] + colors + [
                 makes, level or None, reagents or None, sources(row["source"], spell),
-                1 if spell in enchants else None]
+                1 if spell in enchants else None,
+                ids(row["station"], spell, "station", one=True),
+                ids(row["tools"], spell, "tools"),
+                ids(row["toolitems"], spell, "toolitems")]
     return records
 
 
@@ -202,8 +224,11 @@ def main(argv=None):
         return 2
     makes = sum(1 for r in records.values() if r[6])
     enchants = sum(1 for r in records.values() if r[10])
-    print("%d recipes (%d make an item, %d enchant), from %s, SpellEffect %s, ItemSparse %s"
-          % (len(records), makes, enchants, source["tsv"], source["spellEffect"], source["itemSparse"]))
+    stations = sum(1 for r in records.values() if r[11])
+    tools = sum(1 for r in records.values() if r[12] or r[13])
+    print("%d recipes (%d make an item, %d enchant, %d need a station, %d a tool), "
+          "from %s, SpellEffect %s, ItemSparse %s"
+          % (len(records), makes, enchants, stations, tools, source["tsv"], source["spellEffect"], source["itemSparse"]))
     if a.check:
         if records_only(new) != records_only(old):
             print("gen.py --check: %s's data would change" % lib.name, file=sys.stderr)

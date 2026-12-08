@@ -9,12 +9,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import gen  # noqa: E402
 
-TSV_HEAD = "id\tprofession\tlearn\tcolors\tmakes\tsource\tstatus\titems\treagents\tname\n"
+TSV_HEAD = ("id\tprofession\tlearn\tcolors\tmakes\tsource\tstatus\titems\treagents"
+            "\tstation\ttools\ttoolitems\tname\n")
 
 
 def row(spell, prof="Mining", learn="1", colors="1/2/3/4", makes="100", source="trainer",
-        reagents="200x2 201x1"):
-    return "\t".join([str(spell), prof, learn, colors, makes, source, "new", "", reagents, "x"]) + "\n"
+        reagents="200x2 201x1", station="", tools="", toolitems=""):
+    return "\t".join([str(spell), prof, learn, colors, makes, source, "new", "", reagents,
+                      station, tools, toolitems, "x"]) + "\n"
 
 
 class Gen(unittest.TestCase):
@@ -35,8 +37,25 @@ class Gen(unittest.TestCase):
 
     def test_record(self):
         records, source = self.build(row(5))
-        self.assertEqual(records[5], [186, 1, 1, 2, 3, 4, 100, 25, [200, 2, 201, 1], "t", None])
+        self.assertEqual(records[5], [186, 1, 1, 2, 3, 4, 100, 25, [200, 2, 201, 1], "t", None,
+                                      None, None, None])
         self.assertEqual(source, {"tsv": "2026-01-01", "spellEffect": "1.0.0.1", "itemSparse": "1.0.0.1"})
+
+    def test_station_and_tools(self):
+        records, source = self.build(row(5, station="3", tools="162 14", toolitems="4471"),
+                                     row(6, station="1"))
+        self.assertEqual(records[5][11:], [3, [162, 14], [4471]])
+        self.assertEqual(records[6][11:], [1, None, None])
+        out = gen.render(records, source)
+        self.assertIn("[5]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,3,{162,14},{4471}},", out)
+        self.assertIn("[6]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,1},", out)
+
+    def test_a_missing_column_stops(self):
+        p = self.dir / "forever-recipes-2026-01-01.tsv"
+        p.write_text(TSV_HEAD.replace("\ttoolitems", "") + "5\tMining\t1\t1/2/3/4\t100\ttrainer"
+                     "\tnew\t\t200x2\t\t\tx\n", encoding="utf-8")
+        with self.assertRaisesRegex(gen.DataError, "toolitems"):
+            gen.build(p, self.se, self.isp)
 
     def test_enchant_from_spelleffect(self):
         records, _ = self.build(row(7, prof="Enchanting", makes=""), row(8, prof="Enchanting", makes=""))
@@ -60,6 +79,9 @@ class Gen(unittest.TestCase):
     def test_surprises_stop(self):
         for bad in (row(5, prof="Jewelcrafting"), row(5, source="auction"), row(5, learn="ten"),
                     row(5, colors="1/2/3"), row(5, makes="x1"), row(5, reagents="200*2"),
+                    row(5, station="1 3"), row(5, station="0"), row(5, station="x"),
+                    row(5, tools="162  14"), row(5, tools="162,14"), row(5, tools="0"),
+                    row(5, toolitems=" 4471"), row(5, toolitems="4471x1"),
                     row(5) + row(5)):
             with self.subTest(bad=bad):
                 with self.assertRaises(gen.DataError):
