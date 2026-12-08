@@ -8,7 +8,9 @@ Inputs, under C:\Projects\WoW\References\Forever (newest of each by default):
                                       colors, makes, source, ..., reagents, station,
                                       tools, toolitems)
   db\forever-spelleffect-<build>.csv  the client's SpellEffect table (wago.py):
-                                      which spells enchant an item (effect 53)
+                                      which spells enchant an item (effect 53),
+                                      and how many items a recipe makes
+                                      (effect 24, Create Item)
   db\forever-itemsparse-<build>.csv   the client's ItemSparse table: the required
                                       level of the item a recipe makes
 
@@ -44,6 +46,7 @@ SOURCES = {"trainer": "t", "vendor": "v", "drop": "d", "quest": "q", "fished": "
            "pickpocketed": "p", "crafted": "c"}
 FAVOR = re.compile(r"^\d+ Merchant's Favor$")   # bought with a currency: a vendor
 ENCHANT_ITEM = 53                                # SpellEffect.Effect
+CREATE_ITEM = 24                                 # SpellEffect.Effect
 # The line render() writes for Source(), which opens the records' table.
 # The TSV's columns this generator reads: a TSV without one stops it.
 COLUMNS = ("id", "profession", "learn", "colors", "makes", "source", "reagents",
@@ -69,20 +72,96 @@ def stamp(path, prefix):
     return path.stem[len(prefix):]
 
 
+def table_rows(path, columns):
+    """A client table's rows, as dicts. A header without one of columns stops it, and so
+    does a row with fewer or more cells than the header: a short row's missing cells read
+    as None, which would drop the row or read a missing Variance as none (Codex on #10).
+    A present, empty cell is kept as ""."""
+    with open(path, encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        missing = [c for c in columns if c not in (reader.fieldnames or [])]
+        if missing:
+            raise DataError("%s lacks the column(s) %s" % (Path(path).name, ", ".join(missing)))
+        for row in reader:
+            if None in row or any(v is None for v in row.values()):
+                raise DataError("%s line %d: not one cell per column"
+                                % (Path(path).name, reader.line_num))
+            yield row
+
+
 def read_enchants(path):
     out = set()
-    with open(path, encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f):
-            if row.get("Effect") == str(ENCHANT_ITEM):
-                out.add(int(row["SpellID"]))
+    for row in table_rows(path, ("SpellID", "Effect")):
+        if row["Effect"] == str(ENCHANT_ITEM):
+            out.add(int(row["SpellID"]))
     return out
+
+
+def number(text, what):
+    try:
+        value = float(text)
+    except ValueError:
+        raise DataError("%s %r" % (what, text))
+    if not 0 <= value < float("inf"):
+        raise DataError("%s %r" % (what, text))
+    return value
+
+
+def read_yields(path):
+    """{(spell, item): [(base, variance), ...]} from the Create Item effects, one entry
+    per effect. recipe_yield reads them for the recipes only."""
+    out = {}
+    for row in table_rows(path, ("SpellID", "Effect", "EffectItemType", "EffectBasePointsF",
+                                 "Variance")):
+        if row["Effect"] != str(CREATE_ITEM):
+            continue
+        key = (int(row["SpellID"]), int(row["EffectItemType"]))
+        base = number(row["EffectBasePointsF"], "spell %d: base points" % key[0])
+        variance = number(row["Variance"] or "0", "spell %d: variance" % key[0])
+        if base != int(base):
+            raise DataError("spell %d: base points %r" % (key[0], row["EffectBasePointsF"]))
+        out.setdefault(key, []).append((int(base), variance))
+    return out
+
+
+def whole(value, spell):
+    """A range bound: the client gives whole counts, so a bound far from one stops it."""
+    n = round(value)
+    if abs(value - n) > 1e-3 or n < 1:
+        raise DataError("spell %d: a range bound of %r" % (spell, value))
+    return int(n)
+
+
+def recipe_yield(yields, spell, makes):
+    """(yield, yieldrange) for a recipe: how many of its item one craft makes, and
+    [min, max] when that varies, as GetRecipeSchematic gave them for every recipe on
+    71309 (docs/FOREVER-PROBE.md):
+      - no Variance: base points are the count, and base points 0 make 1;
+      - a Variance: no yield, and the range base x (1 -/+ Variance / 2).
+    (None, None) when the recipe makes no item or has no Create Item effect for it.
+    Two effects creating a recipe's item stop the generator: which one counts is not
+    known (spell 423212, no recipe, has two on 71309). So does a range that was never
+    measured: a bound that isn't a whole count, below 1 (base points 0 with a
+    Variance), or bounds that round to one count (a tiny Variance; Codex on #10)."""
+    effects = yields.get((spell, makes), []) if makes else []
+    if len(effects) > 1:
+        raise DataError("spell %d creates item %d in %d effects" % (spell, makes, len(effects)))
+    if not effects:
+        return None, None
+    base, variance = effects[0]
+    if variance == 0:
+        return max(base, 1), None
+    low, high = whole(base * (1 - variance / 2), spell), whole(base * (1 + variance / 2), spell)
+    if low >= high:
+        raise DataError("spell %d: a Variance of %r makes no range (%d to %d)"
+                        % (spell, variance, low, high))
+    return None, [low, high]
 
 
 def read_levels(path):
     out = {}
-    with open(path, encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f):
-            out[int(row["ID"])] = int(row["RequiredLevel"] or 0)
+    for row in table_rows(path, ("ID", "RequiredLevel")):
+        out[int(row["ID"])] = int(row["RequiredLevel"] or 0)
     return out
 
 
@@ -112,7 +191,7 @@ def ids(text, spell, column, one=False):
     return values or None
 
 
-def parse(tsv, enchants, levels):
+def parse(tsv, enchants, levels, yields):
     records = {}
     with open(tsv, encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
@@ -161,7 +240,7 @@ def parse(tsv, enchants, levels):
                 1 if spell in enchants else None,
                 ids(row["station"], spell, "station", one=True),
                 ids(row["tools"], spell, "tools"),
-                ids(row["toolitems"], spell, "toolitems")]
+                ids(row["toolitems"], spell, "toolitems")] + list(recipe_yield(yields, spell, makes))
     return records
 
 
@@ -189,7 +268,8 @@ def render(records, source):
 
 
 def build(tsv, spelleffect, itemsparse):
-    records = parse(tsv, read_enchants(spelleffect), read_levels(itemsparse))
+    records = parse(tsv, read_enchants(spelleffect), read_levels(itemsparse),
+                    read_yields(spelleffect))
     source = {"tsv": stamp(tsv, "forever-recipes-"),
               "spellEffect": stamp(spelleffect, "forever-spelleffect-"),
               "itemSparse": stamp(itemsparse, "forever-itemsparse-")}
@@ -231,9 +311,12 @@ def main(argv=None):
     enchants = sum(1 for r in records.values() if r[10])
     stations = sum(1 for r in records.values() if r[11])
     tools = sum(1 for r in records.values() if r[12] or r[13])
-    print("%d recipes (%d make an item, %d enchant, %d need a station, %d a tool), "
-          "from %s, SpellEffect %s, ItemSparse %s"
-          % (len(records), makes, enchants, stations, tools, source["tsv"], source["spellEffect"], source["itemSparse"]))
+    yields = sum(1 for r in records.values() if r[14])
+    ranges = sum(1 for r in records.values() if r[15])
+    print("%d recipes (%d make an item: %d a known count, %d a range; %d enchant, %d need a "
+          "station, %d a tool), from %s, SpellEffect %s, ItemSparse %s"
+          % (len(records), makes, yields, ranges, enchants, stations, tools, source["tsv"],
+             source["spellEffect"], source["itemSparse"]))
     if a.check:
         if records_only(new) != records_only(old):
             print("gen.py --check: %s's data would change" % lib.name, file=sys.stderr)

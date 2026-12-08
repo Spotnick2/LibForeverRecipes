@@ -22,6 +22,8 @@ comparing its old table with this one.
   `References\Forever\recipes\forever-recipes-*.tsv` (AltStable's generator writes it),
   `References\Forever\db\forever-spelleffect-*.csv` and `forever-itemsparse-*.csv` (the
   `wago-tools` skill). An unknown profession, source word or malformed field stops it.
+- `Tools\LibForeverRecipesProbe`: the ForeverProbe module (`/fp steps lfr yield`, each recipe's
+  `GetRecipeSchematic`); what it measured is in `docs\FOREVER-PROBE.md`, with the build.
 - `tests\test_lib.lua` (plain Lua 5.1, no WoW mock: the library calls no client API),
   `Tools\tests\test_gen.py`, `tests\run.ps1` (both, and `gen.py --check`).
 

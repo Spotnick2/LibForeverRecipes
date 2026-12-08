@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: LibForeverRecipesProbe
+## Notes: Throwaway probe for LibForeverRecipes: each recipe's count made, from C_TradeSkillUI.GetRecipeSchematic (#11). A ForeverProbe module: /fp lfr
+## Author: Spotnick
+## Version: dev
+## Dependencies: ForeverProbe
+## SavedVariables: LibForeverRecipesProbeDB
+
+Spells.lua
+LibForeverRecipesProbe.lua
