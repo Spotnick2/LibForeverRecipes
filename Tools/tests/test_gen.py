@@ -50,6 +50,15 @@ class Gen(unittest.TestCase):
         self.assertIn("[5]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,3,{162,14},{4471}},", out)
         self.assertIn("[6]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,1},", out)
 
+    def test_a_short_or_long_row_stops(self):
+        full = row(5, station="1", tools="162 14")
+        short = "\t".join(full.split("\t")[:9]) + "\n"       # cut after reagents
+        long = full.rstrip("\n") + "\textra\n"
+        for bad in (short, long):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(gen.DataError, "one cell per column"):
+                    self.build(bad)
+
     def test_a_missing_column_stops(self):
         p = self.dir / "forever-recipes-2026-01-01.tsv"
         p.write_text(TSV_HEAD.replace("\ttoolitems", "") + "5\tMining\t1\t1/2/3/4\t100\ttrainer"

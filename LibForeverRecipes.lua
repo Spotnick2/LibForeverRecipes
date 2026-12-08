@@ -34,8 +34,13 @@ lib.makers = nil             -- [item] = { spells }, built on first use
 local FIELDS = { "line", "learn", "orange", "yellow", "green", "grey", "makes", "level",
                  "reagents", "src", "enchant", "station", "tools", "toolitems" }
 local LISTS = { "reagents", "tools", "toolitems" }   -- copied into each result
+-- r1 to r3's Recipe reads lib.FIELDS and copies only reagents. An addon may keep
+-- that function (local recipe = lib.Recipe) across an upgrade, so lib.FIELDS
+-- stays at the 11 fields those releases know, and this copy reads its own FIELDS:
+-- a list they don't copy never reaches their results (Codex on #8).
+local RELEASED_FIELDS = 11
 lib.FIELDS = lib.FIELDS or {}
-for i, f in ipairs(FIELDS) do lib.FIELDS[i] = f end
+for i = 1, RELEASED_FIELDS do lib.FIELDS[i] = FIELDS[i] end
 
 -- The copy LibStub reports active must have reached its last line.
 local function check()
@@ -69,7 +74,7 @@ function lib:Recipe(spell)
     local r = lib.data[spell]
     if type(r) ~= "table" then return nil end
     local out = { spell = spell }
-    for i, f in ipairs(lib.FIELDS) do out[f] = r[i] end
+    for i, f in ipairs(FIELDS) do out[f] = r[i] end
     for _, f in ipairs(LISTS) do
         if type(out[f]) == "table" then out[f] = copy(out[f]) end
     end

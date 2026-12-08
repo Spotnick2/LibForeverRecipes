@@ -120,6 +120,11 @@ def parse(tsv, enchants, levels):
         if missing:
             raise DataError("%s lacks the column(s) %s" % (Path(tsv).name, ", ".join(missing)))
         for row in reader:
+            # A short row's missing cells read as None, a long row's extras under None:
+            # either would shift or drop fields without a word.
+            if None in row or any(v is None for v in row.values()):
+                raise DataError("%s line %d: not one cell per column"
+                                % (Path(tsv).name, reader.line_num))
             spell = int(row["id"])
             if spell in records:
                 raise DataError("spell %d listed twice" % spell)

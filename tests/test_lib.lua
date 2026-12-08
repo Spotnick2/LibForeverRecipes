@@ -197,8 +197,15 @@ for _, rel in ipairs(RELEASES) do
     check(tag .. " alone is revision " .. rel.minor, held:Revision() == rel.minor, held:Revision())
     check(tag .. " alone has " .. rel.what, rel.old(held:Recipe(rel.spell)))
     check(tag .. " differs from the current copy", not sameRecipe(held:Recipe(rel.spell), current))
+    local kept = held.Recipe   -- an addon's `local recipe = lib.Recipe`, kept across the upgrade
     assert(loadfile("LibForeverRecipes.lua"))()
     check(tag .. " then current: one table", LibStub("LibForeverRecipes-1.0") == held)
+    -- The kept function still runs: what it returns must not be the shared lists.
+    local seen = kept(held, 3955)
+    for _, list in pairs(seen) do if type(list) == "table" then list[1] = 0 end end
+    local sheepNow = held:Recipe(3955)
+    check(tag .. " then current: a kept Recipe can't change the data",
+          sheepNow.tools[1] == 162 and sheepNow.reagents[1] == 4382)
     check(tag .. " then current: the current revision", held:Revision() == want.revision, held:Revision())
     check(tag .. " then current: the current record", sameRecipe(held:Recipe(rel.spell), current))
     check(tag .. " then current: the current source", held:Source().tsv == want.tsv, held:Source().tsv)
