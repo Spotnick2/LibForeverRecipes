@@ -41,7 +41,7 @@ Create Item) and `forever-recipes-2026-12-08.tsv`.
   | 28463 | Blacksmithing | 22764 |
   | 1255241 | Cooking | 252683 |
   | 1270632 | Cooking | 263507 |
-  | 1308182 | Engineering | 280309 (the TSV's `items` column says 280324) |
+  | 1308182 | Engineering | 280309 |
   | 1213638 | Mining | 234003 |
 
   Each has a Create Item effect for that item in SpellEffect 71309. The other 202 recipes the
