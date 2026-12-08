@@ -141,8 +141,8 @@ def recipe_yield(yields, spell, makes):
     (None, None) when the recipe makes no item or has no Create Item effect for it.
     Two effects creating a recipe's item stop the generator: which one counts is not
     known (spell 423212, no recipe, has two on 71309). So does a range that was never
-    measured: a bound that isn't a whole count, or below 1 (base points 0 with a
-    Variance)."""
+    measured: a bound that isn't a whole count, below 1 (base points 0 with a
+    Variance), or bounds that round to one count (a tiny Variance; Codex on #10)."""
     effects = yields.get((spell, makes), []) if makes else []
     if len(effects) > 1:
         raise DataError("spell %d creates item %d in %d effects" % (spell, makes, len(effects)))
@@ -151,7 +151,11 @@ def recipe_yield(yields, spell, makes):
     base, variance = effects[0]
     if variance == 0:
         return max(base, 1), None
-    return None, [whole(base * (1 - variance / 2), spell), whole(base * (1 + variance / 2), spell)]
+    low, high = whole(base * (1 - variance / 2), spell), whole(base * (1 + variance / 2), spell)
+    if low >= high:
+        raise DataError("spell %d: a Variance of %r makes no range (%d to %d)"
+                        % (spell, variance, low, high))
+    return None, [low, high]
 
 
 def read_levels(path):

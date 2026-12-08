@@ -106,8 +106,9 @@ class Gen(unittest.TestCase):
 
     def test_an_unmeasured_range_stops(self):
         # Never measured: base points 0 with a Variance, a bound that isn't a whole count,
-        # and a range reaching below one item.
-        for bad in ("10,24,100,0,1", "10,24,100,3,0.5", "10,24,100,2,2", "10,24,100,1,3"):
+        # a range reaching below one item, and bounds that round to one count (Codex on #10).
+        for bad in ("10,24,100,0,1", "10,24,100,3,0.5", "10,24,100,2,2", "10,24,100,1,3",
+                    "10,24,100,2,0.0001"):
             with self.subTest(bad=bad):
                 self.effects(bad)
                 with self.assertRaises(gen.DataError):
