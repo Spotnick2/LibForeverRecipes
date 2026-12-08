@@ -15,9 +15,13 @@ For each recipe spell it holds:
 | `reagents` | `{ item, count, item, count, ... }` |
 | `src` | where it's learned: letters from `t` trainer, `v` vendor, `d` drop, `q` quest, `f` fished, `p` pickpocketed, `c` crafted |
 | `enchant` | true when the spell enchants an item |
+| `station` | the spell focus it needs (1 Anvil, 2 Loom, 3 Forge, ...), or nil |
+| `tools` | `{ category, ... }`: the totem categories of the tools it needs (Blacksmith Hammer, Arclight Spanner, the Runed rods, ...), or nil |
+| `toolitems` | `{ item, ... }`: the items it needs as a tool (Flint and Tinder), or nil |
 
 Ids and numbers only, no names: the client gives those in the player's own language
-(`C_Item.GetItemNameByID`, `C_Spell.GetSpellName`).
+(`C_Item.GetItemNameByID`, `C_Spell.GetSpellName`). A station's and a tool category's names are
+in the client's `SpellFocusObject` and `TotemCategory` tables (wago.tools, one per locale).
 
 ## Embedding it
 
@@ -27,7 +31,7 @@ In your `.pkgmeta`:
 externals:
   Libs/LibForeverRecipes-1.0:
     url: https://github.com/Spotnick2/LibForeverRecipes
-    tag: r3
+    tag: r4
 
 ignore:
   - Libs/LibForeverRecipes-1.0/tests
@@ -67,7 +71,7 @@ Recipes:Revision()                   -- the active revision
 `Tools/gen.py` writes everything below the marker line of `LibForeverRecipes.lua`, from the shared
 references on the owner's machine (`C:\Projects\WoW\References\Forever`):
 - `recipes\forever-recipes-<date>.tsv`, AltStable's recipe list (from Wowhead's Forever database
-  and the client's own tables);
+  and the client's own tables), stations and tools included;
 - `db\forever-spelleffect-<build>.csv` (which spells enchant an item: effect 53) and
   `db\forever-itemsparse-<build>.csv` (required levels), the client's own tables from wago.tools.
 
