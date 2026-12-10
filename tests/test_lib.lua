@@ -72,8 +72,8 @@ for spell, r in lib:Recipes() do
         if r.line ~= 333 or r.makes then check("enchantment " .. spell .. " is Enchanting, no item", false) end
     end
 end
-check("every recipe iterates", n == 2211, n)
-check("enchantments counted", enchants == 169, enchants)
+check("every recipe iterates", n == 2185, n)
+check("enchantments counted", enchants == 170, enchants)
 
 -- Stations and tools: Explosive Sheep needs an anvil (spell focus 1) and two
 -- tools (totem categories 162, 14) in the client's order; Basic Campfire needs
@@ -96,7 +96,7 @@ for _, r in lib:Recipes() do
     if r.toolitems then itemed = itemed + 1 end
 end
 check("stations counted", stations == 982, stations)
-check("tools counted", tooled == 797, tooled)
+check("tools counted", tooled == 798, tooled)
 check("tool items counted", itemed == 4, itemed)
 
 -- Yields, as GetRecipeSchematic gave them on 71309 (docs/FOREVER-PROBE.md): Smelt
@@ -193,7 +193,9 @@ check("incomplete load refuses Revision", not pcall(lib.Revision, lib))
 --    r1 alone has 1266893's old reagents (2570, not 2589); r2 has Runecloth Bag
 --    (18405) learned at 260, before the client's numbers lowered it to 215; r3
 --    has Explosive Sheep (3955) with no station; r4 has Crafted Light Shot (3920)
---    with no yield. The current copy alone says what an upgrade ends on.
+--    with no yield; r5 has 2159 (makes 2308) learned at 70, before Wowhead's
+--    trainer levels lowered it to 50. The current copy alone says what an upgrade
+--    ends on.
 local RELEASES = {
     { minor = 1, spell = 1266893, what = "the old reagents",
       old = function(r) return r.reagents[1] == 2570 end },
@@ -203,6 +205,8 @@ local RELEASES = {
       old = function(r) return r.station == nil and r.tools == nil end },
     { minor = 4, spell = 3920, what = "no yield",
       old = function(r) return r.yield == nil and r.makes == 8067 end },
+    { minor = 5, spell = 2159, what = "the old learn",
+      old = function(r) return r.learn == 70 end },
 }
 local function same(a, b)
     if #a ~= #b then return false end
