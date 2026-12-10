@@ -33,7 +33,7 @@ In your `.pkgmeta`:
 externals:
   Libs/LibForeverRecipes-1.0:
     url: https://github.com/Spotnick2/LibForeverRecipes
-    tag: r6
+    tag: r7
 
 ignore:
   - Libs/LibForeverRecipes-1.0/tests
