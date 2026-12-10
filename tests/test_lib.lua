@@ -194,8 +194,8 @@ check("incomplete load refuses Revision", not pcall(lib.Revision, lib))
 --    (18405) learned at 260, before the client's numbers lowered it to 215; r3
 --    has Explosive Sheep (3955) with no station; r4 has Crafted Light Shot (3920)
 --    with no yield; r5 has 2159 (makes 2308) learned at 70, before Wowhead's
---    trainer levels lowered it to 50. The current copy alone says what an upgrade
---    ends on.
+--    trainer levels lowered it to 50; r6 has 3174 with no source, which AltStable#666
+--    restored to a drop. The current copy alone says what an upgrade ends on.
 local RELEASES = {
     { minor = 1, spell = 1266893, what = "the old reagents",
       old = function(r) return r.reagents[1] == 2570 end },
@@ -207,6 +207,8 @@ local RELEASES = {
       old = function(r) return r.yield == nil and r.makes == 8067 end },
     { minor = 5, spell = 2159, what = "the old learn",
       old = function(r) return r.learn == 70 end },
+    { minor = 6, spell = 3174, what = "no source",
+      old = function(r) return r.src == nil and r.makes == 3386 end },
 }
 local function same(a, b)
     if #a ~= #b then return false end
