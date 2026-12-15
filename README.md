@@ -79,7 +79,8 @@ references on the owner's machine (`C:\Projects\WoW\References\Forever`):
 - `db\forever-spelleffect-<build>.csv` (which spells enchant an item: effect 53; how many items
   a recipe makes: effect 24, Create Item) and `db\forever-itemsparse-<build>.csv` (required
   levels), the client's own tables from wago.tools, both at one build (`--build`, else the
-  newest that has both).
+  newest that has both). The TSV names no build, so `gen.py` checks that SpellEffect has every
+  recipe spell of the TSV, and stops if not: the TSV is from another build.
 
 **With Blizzard's server hotfixes** (#18). A build file is the table as the build shipped. The
 server changes rows after that, and the client keeps those changes in its `DBCache.bin`: at
@@ -88,9 +89,10 @@ shared tool which file to read, `wago.py where <table> --hotfix --build <build>`
 where a hotfix changed the table, else the build file. `Source()` names the push it read
 (`spellEffectHotfix`, `itemSparseHotfix`); a key is absent when no hotfix file was read.
 
-It stops (exit 2, nothing written) when a table has no hotfix check at that build, or when the
-client's cache, at that build, was written after the last check. Either way a hotfix could be
-missing. `gen.py` never runs the check itself; the error names the command, for example:
+It stops (exit 2, nothing written) when a table has no hotfix check at that build, when the
+client's cache, at that build, was written after the last check, or when the cache is there but
+can't be read. Either way a hotfix could be missing. A check's time is `wago.py`'s `cacheMtime`
+where its answer has it, else its `cacheWritten`, to the second. `gen.py` never runs the check itself; the error names the command, for example:
 
 ```
 python -I C:\Projects\WoW\References\Tools\Wago\wago.py hotfixes spelleffect itemsparse --build 1.60.1.71427

@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -33,9 +34,10 @@ class Inputs(unittest.TestCase):
         self.isp.write_text("ID,RequiredLevel\n100,25\n101,0\n", encoding="utf-8")
 
     def effects(self, *lines):
-        """The SpellEffect table: spell 7 enchants, spell 8 creates item 300, then lines,
-        each "spell,effect,item,base,variance"."""
-        body = ["7,53,0,0,0", "8,24,300,1,0"] + list(lines)
+        """The SpellEffect table: spell 5 has an effect that is neither (every recipe
+        spell gen.main reads needs a row), spell 7 enchants, spell 8 creates item 300,
+        then lines, each "spell,effect,item,base,variance"."""
+        body = ["5,0,0,0,0", "7,53,0,0,0", "8,24,300,1,0"] + list(lines)
         self.se.write_text(SE_HEAD + "".join("%d,%s\n" % (i, l) for i, l in enumerate(body, 1)),
                            encoding="utf-8")
 
@@ -135,7 +137,7 @@ class Gen(Inputs):
         for bad in ("10", "10,24,100,2", "10,24,100,2,1,extra"):
             with self.subTest(bad=bad):
                 self.effects(bad)
-                with self.assertRaisesRegex(gen.DataError, "line 4: not one cell per column"):
+                with self.assertRaisesRegex(gen.DataError, "line 5: not one cell per column"):
                     self.build(row(10))
         self.effects()
         self.isp.write_text("ID,RequiredLevel\n100,25\n101\n", encoding="utf-8")
@@ -260,12 +262,19 @@ BUILD = "1.0.0.1"
 CHECKED = "2026-01-01 10:00:00"
 
 
-def answer(table, outcome="unchanged", path=None, push=None, build=BUILD, checked=CHECKED):
+def at(text):
+    """A local time "YYYY-MM-DD HH:MM:SS" as an st_mtime."""
+    return time.mktime(time.strptime(text, "%Y-%m-%d %H:%M:%S"))
+
+
+def answer(table, outcome="unchanged", path=None, push=None, build=BUILD, checked=CHECKED, mtime=None):
     a = {"table": table, "build": build, "outcome": outcome, "cacheWritten": checked}
     if path is not None:
         a["path"] = str(path)
     if push is not None:
         a["push"] = push
+    if mtime is not None:
+        a["cacheMtime"] = mtime
     return a
 
 
@@ -347,10 +356,10 @@ class Hotfixes(Inputs):
     def test_resolve(self):
         base = self.dir / "base.csv"
         self.assertEqual(gen.resolve("itemsparse", BUILD, base, answer("itemsparse")),
-                         (base, None, CHECKED))                              # unchanged: the build file
+                         (base, None, (at(CHECKED), True)))                  # unchanged: the build file
         self.assertEqual(gen.resolve("itemsparse", BUILD, base,
-                                     answer("ItemSparse", "changed", "h.csv", 7)),
-                         (Path("h.csv"), 7, CHECKED))
+                                     answer("ItemSparse", "changed", "h.csv", 7, mtime=12.5)),
+                         (Path("h.csv"), 7, (12.5, False)))
         self.assertEqual(gen.resolve("itemsparse", BUILD, base,
                                      answer("itemsparse", "changed", "h.csv", 0))[1], 0)
         with self.assertRaisesRegex(gen.DataError, "hotfixes itemsparse --build 1.0.0.1"):
@@ -399,10 +408,13 @@ class Hotfixes(Inputs):
         # hotfix the check hasn't seen may be there. Each table needs its own time.
         self.answers["itemsparse"] = answer("itemsparse", checked="2026-01-01 12:00:00")
         self.assertEqual(self.run_gen()[0], 0)       # no cache: written as last checked
-        cases = [(("1", "2026-01-01 11:00:00"), 2),   # between the two checks
-                 (("1", "2026-01-01 10:00:00"), 0),   # equal to the oldest
-                 (("2", "2026-01-02 00:00:00"), 0),   # another build: as last checked
-                 (None, 0)]                            # no cache
+        ten = at(CHECKED)
+        cases = [(("1", at("2026-01-01 11:00:00")), 2),   # between the two checks
+                 (("1", ten), 0),                         # equal to the oldest
+                 (("1", ten + 0.6), 0),                   # cacheWritten alone: to the second
+                 (("1", ten + 1), 2),
+                 (("2", at("2026-01-02 00:00:00")), 0),   # another build: as last checked
+                 (None, 0)]                               # no cache
         for state, want in cases:
             with self.subTest(state=state):
                 self.cache_state = state
@@ -410,11 +422,47 @@ class Hotfixes(Inputs):
                 self.assertEqual(code, want, err)
                 if want:
                     self.assertIn("hotfixes spelleffect itemsparse --build 1.0.0.1", err)
-        self.cache_state = ("1", "2026-01-01 10:00:00")
-        for missing in (None, "", "yesterday"):
+        # cacheMtime, where the answer has it, is compared exactly, and before
+        # cacheWritten (Codex on #19: a write in the same second).
+        self.answers["spelleffect"] = answer("spelleffect", mtime=ten + 0.2)
+        for state, want in ((ten + 0.2, 0), (ten + 0.6, 2), (ten - 1, 0)):
+            with self.subTest(mtime=state):
+                self.cache_state = ("1", state)
+                self.assertEqual(self.run_gen("--check")[0], want)
+        self.answers["spelleffect"] = answer("spelleffect", checked="2026-01-02 00:00:00", mtime=ten)
+        self.cache_state = ("1", ten + 1)
+        self.assertEqual(self.run_gen("--check")[0], 2)          # cacheMtime wins over cacheWritten
+        self.cache_state = ("1", ten)
+        self.answers["spelleffect"] = answer("spelleffect", mtime=True)   # no number: cacheWritten
+        self.assertEqual(self.run_gen("--check")[0], 0)
+        for missing in (dict(checked=None), dict(checked=""), dict(checked="yesterday"),
+                        dict(checked=None, mtime=True)):
             with self.subTest(missing=missing):
-                self.answers["spelleffect"] = answer("spelleffect", checked=missing)
+                self.answers["spelleffect"] = answer("spelleffect", **missing)
                 self.assertEqual(self.run_gen("--check")[0], 2)
+
+    def test_cache_state(self):
+        self.assertIsNone(gen.cache_state(self.dir / "none.bin"))              # no cache
+        cache = self.dir / "DBCache.bin"
+        cache.write_bytes(b"XFTH" + b"\0" * 4 + (71427).to_bytes(4, "little") + b"rows")
+        build, mtime = gen.cache_state(cache)
+        self.assertEqual((build, mtime), ("71427", cache.stat().st_mtime))
+        for bad in (b"XFTH\0\0", b"WDC5" + b"\0" * 8):
+            with self.subTest(bad=bad):
+                cache.write_bytes(bad)
+                with self.assertRaisesRegex(gen.DataError, "no client hotfix cache"):
+                    gen.cache_state(cache)
+        # There but unreadable (Codex on #19): a folder stands in for a locked file.
+        with self.assertRaisesRegex(gen.DataError, "can't be read"):
+            gen.cache_state(self.dir)
+
+    def test_the_tsv_and_spelleffect_from_one_build(self):
+        code, _, err = self.run_gen(tsv_row=row(5) + row(6))
+        self.assertEqual(code, 2)
+        self.assertIn("SpellEffect 1.0.0.1 has no row for 1 recipe spell(s) of the TSV (6)", err)
+        self.assertEqual(self.lib.read_text(encoding="utf-8"), "head\n" + gen.MARKER + "\n")
+        self.effects("6,0,0,0,0")
+        self.assertEqual(self.run_gen(tsv_row=row(5) + row(6))[0], 0)
 
     def test_a_failure_writes_nothing(self):
         self.assertEqual(self.run_gen()[0], 0)

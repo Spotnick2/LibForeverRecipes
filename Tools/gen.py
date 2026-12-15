@@ -15,6 +15,8 @@ Inputs, under C:\Projects\WoW\References\Forever:
                                       level of the item a recipe makes
 
 Both tables come from one build: --build, else the newest build that has both.
+The TSV names no build, so a recipe spell SpellEffect has no row for stops it:
+the TSV is from another build (Codex on #19).
 
 Blizzard's server hotfixes (#18). The build files are the tables as the build
 shipped them; the server changes rows after that, and the client keeps those
@@ -23,8 +25,10 @@ level). For each table, gen.py asks the shared tool which file to read,
 `wago.py where <table> --hotfix --build <build>`, and reads it: the hotfix file
 where a hotfix changed the table, else the build file. A table no hotfix check
 has looked at, at that build, stops it, and so does a client cache at that build
-written after the last check: either way a hotfix could be missing. gen.py never
-runs the check itself; the error names the command. --no-hotfixes reads the
+written after the last check, or one that is there but can't be read: either way
+a hotfix could be missing. The check's time is wago.py's cacheMtime where its
+answer has it, else its cacheWritten, to the second. gen.py never runs the check
+itself; the error names the command. --no-hotfixes reads the
 build files alone. A table given by path (--spelleffect, --itemsparse) is read
 as given.
 
@@ -145,7 +149,7 @@ def refresh_command(tables, build):
 
 
 def resolve(table, build, base, answer):
-    """(the path to read, the push or None, the check's cacheWritten) from the shared
+    """(the path to read, the push or None, the check's checked_at) from the shared
     tool's answer for `table` at `build`. `unchanged` reads the build file `base`."""
     if str(answer.get("table", "")).lower() != table or answer.get("build") != build:
         raise DataError("wago.py, asked for %s at %s, answered for %s at %s"
@@ -156,9 +160,9 @@ def resolve(table, build, base, answer):
         if not isinstance(push, int) or isinstance(push, bool) or push < 0 or not answer.get("path"):
             raise DataError("wago.py where %s --hotfix: a changed table with push %r and path %r"
                             % (table, push, answer.get("path")))
-        return Path(answer["path"]), push, answer.get("cacheWritten")
+        return Path(answer["path"]), push, checked_at(answer)
     if outcome == "unchanged":
-        return base, None, answer.get("cacheWritten")
+        return base, None, checked_at(answer)
     if outcome == "unchecked":
         raise DataError("no hotfix check at %s for %s: run %s (with --cache <that build's "
                         "DBCache.bin> when the client is at another build), or pass --no-hotfixes"
@@ -167,24 +171,41 @@ def resolve(table, build, base, answer):
 
 
 def cache_state(path=CLIENT_CACHE):
-    """(build number, write time "YYYY-MM-DD HH:MM:SS") of the client's DBCache.bin,
-    from its header and its file time, read only; None when there is none. The time
-    is written as wago.py records a check's cacheWritten, so the two compare."""
+    """(build number, write time as st_mtime) of the client's DBCache.bin, from its
+    header and its file time, read only; None only when there is no such file. A
+    cache that is there but can't be read, or isn't one, stops gen.py: taking it for
+    none would accept the last check against a newer cache (Codex on #19)."""
     try:
         with open(path, "rb") as f:
             head = f.read(12)
-        mtime = os.stat(path).st_mtime
-    except OSError:
+            mtime = os.fstat(f.fileno()).st_mtime
+    except FileNotFoundError:
         return None
+    except OSError as e:
+        raise DataError("the client's hotfix cache %s can't be read: %s" % (path, e))
     if len(head) < 12 or head[:4] != b"XFTH":
-        return None
-    return str(struct.unpack_from("<I", head, 8)[0]), time.strftime("%Y-%m-%d %H:%M:%S",
-                                                                    time.localtime(mtime))
+        raise DataError("%s is no client hotfix cache (no XFTH header)" % path)
+    return str(struct.unpack_from("<I", head, 8)[0]), mtime
+
+
+def checked_at(answer):
+    """When a check read the cache: (its cache's write time, whole seconds only).
+    wago.py records cacheMtime, the cache's st_mtime, and answers cacheWritten, the
+    same time to the second in local time. cacheMtime is compared exactly; a
+    cacheWritten alone (an answer without cacheMtime) to the second, as wago.py's
+    own check_rank does. None when the answer has neither."""
+    mtime = answer.get("cacheMtime")
+    if isinstance(mtime, (int, float)) and not isinstance(mtime, bool):
+        return float(mtime), False
+    written = answer.get("cacheWritten")
+    if isinstance(written, str) and CHECKED.match(written):
+        return time.mktime(time.strptime(written, "%Y-%m-%d %H:%M:%S")), True
+    return None
 
 
 def check_fresh(build, checked, tables, cache=cache_state):
     """Read only, in both modes: the client's cache at `build`, written after the
-    oldest of `checked` (each table's last check), may hold a hotfix the checks have
+    oldest of `checked` (each table's checked_at), may hold a hotfix the checks have
     not seen, which stops gen.py with the command to run. Each table needs its own
     time: one table's newer check says nothing of the other's (Codex on #18). At
     another build, or with no cache, the checks stand as recorded. Returns the log line."""
@@ -192,13 +213,20 @@ def check_fresh(build, checked, tables, cache=cache_state):
     if state is None or state[0] != build.rsplit(".", 1)[-1]:
         return "hotfixes: as last checked; the client's cache is %s" % (
             "not there" if state is None else "build %s" % state[0])
-    if not all(isinstance(c, str) and CHECKED.match(c) for c in checked):
-        raise DataError("a hotfix check at %s has no time (%s): run %s"
-                        % (build, ", ".join(map(str, checked)), refresh_command(tables, build)))
-    if state[1] > min(checked):
+    if not all(checked):
+        raise DataError("a hotfix check at %s has no time: run %s" % (build, refresh_command(tables, build)))
+    written = state[1]
+    stale = [at for at, seconds in checked if (int(written) if seconds else written) > at]
+    if stale:
         raise DataError("the client's hotfix cache (written %s) is newer than the last hotfix check "
-                        "(%s): run %s" % (state[1], min(checked), refresh_command(tables, build)))
-    return "hotfixes: the last check (%s) has the client's cache as it is" % min(checked)
+                        "(%s): run %s" % (stamp_time(written), stamp_time(min(stale)),
+                                          refresh_command(tables, build)))
+    return "hotfixes: the last check (%s) has the client's cache as it is" % stamp_time(
+        min(at for at, _ in checked))
+
+
+def stamp_time(t):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
 
 
 def describe(source, key, name):
@@ -227,6 +255,22 @@ def table_rows(path, columns):
                 raise DataError("%s line %d: not one cell per column"
                                 % (Path(path).name, reader.line_num))
             yield row
+
+
+def read_spells(path):
+    return {int(row["SpellID"]) for row in table_rows(path, ("SpellID",))}
+
+
+def same_build(records, spells, build):
+    """Every recipe spell has a SpellEffect row: a TSV and a SpellEffect from different
+    builds would otherwise read quietly, a recipe newer than the table getting no
+    yield (Codex on #19: the 2026-12-15 TSV at 71346, whose SpellEffect lacks 71427's
+    six recipes). The TSV names no build, so its spells are what can be checked."""
+    missing = sorted(set(records) - spells)
+    if missing:
+        raise DataError("SpellEffect %s has no row for %d recipe spell(s) of the TSV (%s): the "
+                        "TSV is from another build; pass that build (--build) or its TSV (--tsv)"
+                        % (build, len(missing), ", ".join(map(str, missing[:10]))))
 
 
 def read_enchants(path):
@@ -486,6 +530,7 @@ def main(argv=None, lookup=wago_where, cache=cache_state, db=REFERENCES / "db"):
         for line in log:
             print(line)
         records, source = build(tsv, paths["spellEffect"], paths["itemSparse"], builds, pushes)
+        same_build(records, read_spells(paths["spellEffect"]), source["spellEffect"])
         lib = Path(a.lib)
         old = lib.read_text(encoding="utf-8")
         new = splice(old, render(records, source))
