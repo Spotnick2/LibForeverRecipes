@@ -72,7 +72,7 @@ for spell, r in lib:Recipes() do
         if r.line ~= 333 or r.makes then check("enchantment " .. spell .. " is Enchanting, no item", false) end
     end
 end
-check("every recipe iterates", n == 2185, n)
+check("every recipe iterates", n == 2191, n)
 check("enchantments counted", enchants == 170, enchants)
 
 -- Stations and tools: Explosive Sheep needs an anvil (spell focus 1) and two
@@ -95,7 +95,7 @@ for _, r in lib:Recipes() do
     if r.tools then tooled = tooled + 1 end
     if r.toolitems then itemed = itemed + 1 end
 end
-check("stations counted", stations == 982, stations)
+check("stations counted", stations == 985, stations)
 check("tools counted", tooled == 798, tooled)
 check("tool items counted", itemed == 4, itemed)
 
@@ -130,7 +130,7 @@ for _, r in lib:Recipes() do
         stray = stray + 1          -- every recipe that makes an item has one or the other
     end
 end
-check("yields counted", yielded == 1993, yielded)
+check("yields counted", yielded == 1999, yielded)
 check("yields above one counted", many == 88, many)
 check("ranges counted", ranged == 7, ranged)
 check("each item made has a whole count or a range, never both", stray == 0, stray)
@@ -195,7 +195,9 @@ check("incomplete load refuses Revision", not pcall(lib.Revision, lib))
 --    has Explosive Sheep (3955) with no station; r4 has Crafted Light Shot (3920)
 --    with no yield; r5 has 2159 (makes 2308) learned at 70, before Wowhead's
 --    trainer levels lowered it to 50; r6 has 3174 with no source, which AltStable#666
---    restored to a drop. The current copy alone says what an upgrade ends on.
+--    restored to a drop; r7 has Flask of the Titans (17635) at 30 Black Lotus (8846),
+--    before Blizzard's server hotfix lowered it to 20 (AltStable#668). The current
+--    copy alone says what an upgrade ends on.
 local RELEASES = {
     { minor = 1, spell = 1266893, what = "the old reagents",
       old = function(r) return r.reagents[1] == 2570 end },
@@ -209,6 +211,8 @@ local RELEASES = {
       old = function(r) return r.learn == 70 end },
     { minor = 6, spell = 3174, what = "no source",
       old = function(r) return r.src == nil and r.makes == 3386 end },
+    { minor = 7, spell = 17635, what = "the pre-hotfix reagents",
+      old = function(r) return r.reagents[1] == 8846 and r.reagents[2] == 30 end },
 }
 local function same(a, b)
     if #a ~= #b then return false end
