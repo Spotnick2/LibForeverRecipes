@@ -33,7 +33,7 @@ In your `.pkgmeta`:
 externals:
   Libs/LibForeverRecipes-1.0:
     url: https://github.com/Spotnick2/LibForeverRecipes
-    tag: r8
+    tag: r9
 
 ignore:
   - Libs/LibForeverRecipes-1.0/tests
@@ -58,7 +58,8 @@ local Recipes = LibStub("LibForeverRecipes-1.0")
 local r = Recipes:Recipe(3308)       -- { spell = 3308, line = 186, makes = 3577, reagents = {2776, 1}, ... }
 local spells = Recipes:Makers(3577)  -- { 3308, 11479 }: Gold Bar, smelted or transmuted
 for spell, recipe in Recipes:Recipes() do ... end   -- every recipe, in spell order
-Recipes:Source()                     -- { tsv = "2026-12-07", spellEffect = "1.60.1.71309", itemSparse = ... }
+Recipes:Source()                     -- { tsv = "2026-12-15", spellEffect = "1.60.1.71427", itemSparse = ...,
+                                     --   spellEffectHotfix = 115028, itemSparseHotfix = 114994 }
 Recipes:Revision()                   -- the active revision
 ```
 
@@ -77,7 +78,26 @@ references on the owner's machine (`C:\Projects\WoW\References\Forever`):
   and the client's own tables), stations and tools included;
 - `db\forever-spelleffect-<build>.csv` (which spells enchant an item: effect 53; how many items
   a recipe makes: effect 24, Create Item) and `db\forever-itemsparse-<build>.csv` (required
-  levels), the client's own tables from wago.tools.
+  levels), the client's own tables from wago.tools, both at one build (`--build`, else the
+  newest that has both).
+
+**With Blizzard's server hotfixes** (#18). A build file is the table as the build shipped. The
+server changes rows after that, and the client keeps those changes in its `DBCache.bin`: at
+71427 a hotfix gave 71 made items their required level. So for each table `gen.py` asks the
+shared tool which file to read, `wago.py where <table> --hotfix --build <build>`: the hotfix file
+where a hotfix changed the table, else the build file. `Source()` names the push it read
+(`spellEffectHotfix`, `itemSparseHotfix`); a key is absent when no hotfix file was read.
+
+It stops (exit 2, nothing written) when a table has no hotfix check at that build, or when the
+client's cache, at that build, was written after the last check. Either way a hotfix could be
+missing. `gen.py` never runs the check itself; the error names the command, for example:
+
+```
+python -I C:\Projects\WoW\References\Tools\Wago\wago.py hotfixes spelleffect itemsparse --build 1.60.1.71427
+```
+
+`--no-hotfixes` reads the build files alone, and a table given by path (`--spelleffect`,
+`--itemsparse`) is read as given.
 
 A recipe's count comes from its Create Item effect for the item it makes, by the rule the
 client's own `C_TradeSkillUI.GetRecipeSchematic` gave for all 2,000 such recipes on 71309

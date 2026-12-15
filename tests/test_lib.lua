@@ -62,6 +62,10 @@ check("Smelt Gold is Mining", smelt and smelt.line == 186, smelt and smelt.line)
 check("Smelt Gold makes Gold Bar", smelt and smelt.makes == 3577)
 check("Smelt Gold takes Gold Ore", smelt and smelt.reagents[1] == 2776 and smelt.reagents[2] == 1)
 check("not an enchantment", smelt and smelt.enchant == false)
+-- A level Blizzard's server hotfix gave (#18): the build's ItemSparse lacks 16667's item.
+local hotfixed = lib:Recipe(16667)
+check("a hotfixed item level", hotfixed and hotfixed.level == 52, hotfixed and hotfixed.level)
+check("source names the hotfix it read", src.itemSparseHotfix == 114994, src.itemSparseHotfix)
 local dis = lib:Recipe(13262)
 check("Disenchant is no enchantment", dis and dis.enchant == false and dis.makes == nil)
 local n, enchants = 0, 0
@@ -196,8 +200,9 @@ check("incomplete load refuses Revision", not pcall(lib.Revision, lib))
 --    with no yield; r5 has 2159 (makes 2308) learned at 70, before Wowhead's
 --    trainer levels lowered it to 50; r6 has 3174 with no source, which AltStable#666
 --    restored to a drop; r7 has Flask of the Titans (17635) at 30 Black Lotus (8846),
---    before Blizzard's server hotfix lowered it to 20 (AltStable#668). The current
---    copy alone says what an upgrade ends on.
+--    before Blizzard's server hotfix lowered it to 20 (AltStable#668); r8 has 16667
+--    with no level, which the hotfixed ItemSparse gives (#18). The current copy alone
+--    says what an upgrade ends on.
 local RELEASES = {
     { minor = 1, spell = 1266893, what = "the old reagents",
       old = function(r) return r.reagents[1] == 2570 end },
@@ -213,6 +218,8 @@ local RELEASES = {
       old = function(r) return r.src == nil and r.makes == 3386 end },
     { minor = 7, spell = 17635, what = "the pre-hotfix reagents",
       old = function(r) return r.reagents[1] == 8846 and r.reagents[2] == 30 end },
+    { minor = 8, spell = 16667, what = "no level",
+      old = function(r) return r.level == nil and r.makes == 12628 end },
 }
 local function same(a, b)
     if #a ~= #b then return false end

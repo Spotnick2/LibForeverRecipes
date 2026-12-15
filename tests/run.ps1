@@ -12,5 +12,10 @@ try {
     "syntax: $($files.Count) files"
     & $lua tests\test_lib.lua; if ($LASTEXITCODE) { throw 'Lua tests failed' }
     python -m unittest discover -s Tools\tests; if ($LASTEXITCODE) { throw 'generator tests failed' }
-    python Tools\gen.py --check; if ($LASTEXITCODE) { throw 'the newest references change the data: run python Tools\gen.py' }
+    # Exit 1: a record would change, so regenerate. Exit 2: an input stops it (a stale or
+    # missing hotfix check included); gen.py's message says what to run, and regenerating
+    # would stop the same way.
+    python Tools\gen.py --check
+    if ($LASTEXITCODE -eq 1) { throw 'the newest references change the data: run python Tools\gen.py' }
+    if ($LASTEXITCODE) { throw "gen.py --check stopped on its inputs (exit $LASTEXITCODE): see its message above" }
 } finally { Pop-Location }
