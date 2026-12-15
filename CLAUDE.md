@@ -18,10 +18,13 @@ comparing its old table with this one.
 - `LibForeverRecipes-1.0.xml`: the entry point, `LibStub\LibStub.lua` then `LibForeverRecipes.lua`.
 - `LibForeverRecipes.lua`: the code, then, below the marker line, the data `Tools\gen.py` writes.
   Never edit below the marker by hand.
-- `Tools\gen.py`: the generator. Inputs are the shared references (the newest of each):
-  `References\Forever\recipes\forever-recipes-*.tsv` (AltStable's generator writes it),
-  `References\Forever\db\forever-spelleffect-*.csv` and `forever-itemsparse-*.csv` (the
-  `wago-tools` skill). An unknown profession, source word or malformed field stops it.
+- `Tools\gen.py`: the generator. Inputs are the shared references: the newest
+  `References\Forever\recipes\forever-recipes-*.tsv` (AltStable's generator writes it), and
+  `References\Forever\db\forever-spelleffect-<build>.csv` and `forever-itemsparse-<build>.csv`
+  (the `wago-tools` skill) at one build, the newest with both, read with Blizzard's server
+  hotfixes through `wago.py where <table> --hotfix --build <build>` (#18). An unknown profession,
+  source word or malformed field stops it, and so does a missing or stale hotfix check (exit 2,
+  with the `wago.py hotfixes` command to run). `gen.py` never runs that command itself.
 - `Tools\LibForeverRecipesProbe`: the ForeverProbe module (`/fp steps lfr yield`, each recipe's
   `GetRecipeSchematic`); what it measured is in `docs\FOREVER-PROBE.md`, with the build.
 - `tests\test_lib.lua` (plain Lua 5.1, no WoW mock: the library calls no client API),

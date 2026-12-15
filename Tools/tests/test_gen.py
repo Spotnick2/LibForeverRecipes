@@ -1,8 +1,11 @@
 """Tests for Tools/gen.py, on small invented inputs (python -m unittest discover Tools/tests)."""
 import contextlib
 import io
+import json
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -20,7 +23,9 @@ def row(spell, prof="Mining", learn="1", colors="1/2/3/4", makes="100", source="
                       station, tools, toolitems, "x"]) + "\n"
 
 
-class Gen(unittest.TestCase):
+class Inputs(unittest.TestCase):
+    """Small invented inputs: a SpellEffect and an ItemSparse at 1.0.0.1, and a TSV."""
+
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.se = self.dir / "forever-spelleffect-1.0.0.1.csv"
@@ -43,6 +48,8 @@ class Gen(unittest.TestCase):
     def build(self, *rows):
         return gen.build(self.tsv(*rows), self.se, self.isp)
 
+
+class Gen(Inputs):
     def test_record(self):
         records, source = self.build(row(5))
         self.assertEqual(records[5], [186, 1, 1, 2, 3, 4, 100, 25, [200, 2, 201, 1], "t", None,
@@ -248,6 +255,277 @@ class Gen(unittest.TestCase):
             (self.dir / ("forever-spelleffect-%s.csv" % b)).write_text("", encoding="utf-8")
         self.assertEqual(gen.newest(self.dir, "forever-spelleffect-1.60*.csv").name,
                          "forever-spelleffect-1.60.1.71139.csv")
+
+
+BUILD = "1.0.0.1"
+CHECKED = "2026-01-01 10:00:00"
+
+
+def at(text):
+    """A local time "YYYY-MM-DD HH:MM:SS" as an st_mtime."""
+    return time.mktime(time.strptime(text, "%Y-%m-%d %H:%M:%S"))
+
+
+def answer(table, outcome="unchanged", path=None, push=None, build=BUILD, checked=CHECKED, mtime=None):
+    a = {"table": table, "build": build, "outcome": outcome, "cacheWritten": checked}
+    if path is not None:
+        a["path"] = str(path)
+    if push is not None:
+        a["push"] = push
+    if mtime is not None:
+        a["cacheMtime"] = mtime
+    return a
+
+
+class Hotfixes(Inputs):
+    """The two client tables read from the shared store, with Blizzard's server
+    hotfixes (#18): the shared tool's answer and the client's cache are stand-ins."""
+
+    def setUp(self):
+        super().setUp()
+        self.answers = {"spelleffect": answer("spelleffect"), "itemsparse": answer("itemsparse")}
+        self.asked = []
+        self.cache_state = None          # no client cache
+        self.cache_read = 0
+        self.lib = self.dir / "Lib.lua"
+        self.lib.write_text("head\n" + gen.MARKER + "\n", encoding="utf-8")
+        self.hot = self.dir / "hotfix"
+        self.hot.mkdir()
+
+    def lookup(self, table, build):
+        self.asked.append((table, build))
+        return self.answers[table]
+
+    def cache(self):
+        self.cache_read += 1
+        return self.cache_state
+
+    def run_gen(self, *extra, tsv_row=None):
+        """gen.main on the shared store self.dir: (exit, stdout, stderr)."""
+        out, err = io.StringIO(), io.StringIO()
+        args = ["--tsv", str(self.tsv(tsv_row or row(5))), "--lib", str(self.lib)] + list(extra)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = gen.main(args, lookup=self.lookup, cache=self.cache, db=self.dir)
+        return code, out.getvalue(), err.getvalue()
+
+    def hotfix(self, table, text, push):
+        p = self.hot / ("forever-%s-%s-hotfix-%d.csv" % (table, BUILD, push))
+        p.write_text(text, encoding="utf-8")
+        self.answers[table] = answer(table, "changed", p, push)
+        return p
+
+    def source_line(self):
+        return next(l for l in self.lib.read_text(encoding="utf-8").splitlines()
+                    if l.startswith("refill("))
+
+    def test_pick_build(self):
+        for table in ("spelleffect", "itemsparse"):
+            for b in ("1.60.1.9999", "1.60.1.71139"):
+                (self.dir / ("forever-%s-%s.csv" % (table, b))).write_text("", encoding="utf-8")
+        (self.dir / "forever-itemsparse-1.60.1.80000.csv").write_text("", encoding="utf-8")
+        both = ["spelleffect", "itemsparse"]
+        self.assertEqual(gen.pick_build(self.dir, both), "1.60.1.71139")      # numeric, both
+        self.assertEqual(gen.pick_build(self.dir, ["itemsparse"]), "1.60.1.80000")
+        self.assertEqual(gen.pick_build(self.dir, both, "1.60.1.9999"), "1.60.1.9999")
+        with self.assertRaisesRegex(gen.DataError, "at build 1.60.1.80000"):
+            gen.pick_build(self.dir, both, "1.60.1.80000")                    # one table lacks it
+        with self.assertRaisesRegex(gen.DataError, "no build"):
+            gen.pick_build(self.dir, ["spellreagents"])
+
+    def test_wago_where_asks_the_table_at_the_build(self):
+        calls = []
+
+        def run(cmd, **_):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, code, stdout, "")
+        code, stdout = 0, json.dumps({"ok": True, "results": [answer("itemsparse")]})
+        self.assertEqual(gen.wago_where("itemsparse", BUILD, run), answer("itemsparse"))
+        self.assertEqual(calls[0][-5:], ["where", "itemsparse", "--hotfix", "--build", BUILD])
+        bad = [(1, stdout),                                                  # an exit despite JSON
+               (0, json.dumps({"ok": False, "results": [answer("itemsparse")]})),
+               (0, json.dumps({"ok": True, "results": []})),                 # an unknown build
+               (0, json.dumps({"ok": True, "results": [answer("itemsparse")] * 2})),
+               (0, json.dumps({"ok": True, "results": ["x"]})),
+               (0, json.dumps([])), (0, "not json")]
+        for code, stdout in bad:
+            with self.subTest(code=code, stdout=stdout):
+                with self.assertRaises(gen.DataError):
+                    gen.wago_where("itemsparse", BUILD, run)
+
+    def test_resolve(self):
+        base = self.dir / "base.csv"
+        self.assertEqual(gen.resolve("itemsparse", BUILD, base, answer("itemsparse")),
+                         (base, None, (at(CHECKED), True)))                  # unchanged: the build file
+        self.assertEqual(gen.resolve("itemsparse", BUILD, base,
+                                     answer("ItemSparse", "changed", "h.csv", 7, mtime=12.5)),
+                         (Path("h.csv"), 7, (12.5, False)))
+        self.assertEqual(gen.resolve("itemsparse", BUILD, base,
+                                     answer("itemsparse", "changed", "h.csv", 0))[1], 0)
+        with self.assertRaisesRegex(gen.DataError, "hotfixes itemsparse --build 1.0.0.1"):
+            gen.resolve("itemsparse", BUILD, base, answer("itemsparse", "unchecked"))
+        for bad in (answer("itemsparse", "changed", "h.csv", True),
+                    answer("itemsparse", "changed", "h.csv", "7"),
+                    answer("itemsparse", "changed", "h.csv", -1),
+                    answer("itemsparse", "changed", None, 7),
+                    answer("itemsparse", "skipped"),
+                    answer("spelleffect"),                                   # another table
+                    answer("itemsparse", build="1.0.0.2")):                  # another build
+            with self.subTest(bad=bad):
+                with self.assertRaises(gen.DataError):
+                    gen.resolve("itemsparse", BUILD, base, bad)
+
+    def test_hotfixed_tables_are_read(self):
+        # Invented hotfixes: ItemSparse gives item 100 another level; SpellEffect makes
+        # spell 5 an enchant and makes it create 3 of item 100. SpellEffect matters
+        # though 71427's push changes no record: an implementation ignoring it would pass.
+        self.hotfix("itemsparse", "ID,RequiredLevel\n100,42\n", 114994)
+        self.hotfix("spelleffect", SE_HEAD + "1,5,53,0,0,0\n2,5,24,100,3,0\n", 115028)
+        code, out, _ = self.run_gen()
+        self.assertEqual(code, 0)
+        text = self.lib.read_text(encoding="utf-8")
+        self.assertIn('[5]={186,1,1,2,3,4,100,42,{200,2,201,1},"t",1,nil,nil,nil,3},', text)
+        self.assertEqual(self.source_line(),
+                         'refill({ tsv = "2026-01-01", spellEffect = "1.0.0.1", itemSparse = "1.0.0.1", '
+                         'spellEffectHotfix = 115028, itemSparseHotfix = 114994 }, {')
+        self.assertEqual(sorted(self.asked), [("itemsparse", BUILD), ("spelleffect", BUILD)])
+        self.assertIn("SpellEffect 1.0.0.1 + hotfix 115028, ItemSparse 1.0.0.1 + hotfix 114994", out)
+
+    def test_unchanged_reads_the_build_file_and_names_no_push(self):
+        code, _, _ = self.run_gen()
+        self.assertEqual(code, 0)
+        self.assertIn('[5]={186,1,1,2,3,4,100,25,', self.lib.read_text(encoding="utf-8"))
+        self.assertEqual(self.source_line(),
+                         'refill({ tsv = "2026-01-01", spellEffect = "1.0.0.1", itemSparse = "1.0.0.1" }, {')
+
+    def test_one_push_alone(self):
+        self.hotfix("itemsparse", "ID,RequiredLevel\n100,42\n", 0)            # push 0 is a push
+        self.assertEqual(self.run_gen()[0], 0)
+        self.assertTrue(self.source_line().endswith('itemSparse = "1.0.0.1", itemSparseHotfix = 0 }, {'))
+
+    def test_freshness(self):
+        # The client's cache at the build, written after a table's last check: a
+        # hotfix the check hasn't seen may be there. Each table needs its own time.
+        self.answers["itemsparse"] = answer("itemsparse", checked="2026-01-01 12:00:00")
+        self.assertEqual(self.run_gen()[0], 0)       # no cache: written as last checked
+        ten = at(CHECKED)
+        cases = [(("1", at("2026-01-01 11:00:00")), 2),   # between the two checks
+                 (("1", ten), 0),                         # equal to the oldest
+                 (("1", ten + 0.6), 0),                   # cacheWritten alone: to the second
+                 (("1", ten + 1), 2),
+                 (("2", at("2026-01-02 00:00:00")), 0),   # another build: as last checked
+                 (None, 0)]                               # no cache
+        for state, want in cases:
+            with self.subTest(state=state):
+                self.cache_state = state
+                code, out, err = self.run_gen("--check")
+                self.assertEqual(code, want, err)
+                if want:
+                    self.assertIn("hotfixes spelleffect itemsparse --build 1.0.0.1", err)
+        # cacheMtime, where the answer has it, is compared exactly, and before
+        # cacheWritten (Codex on #19: a write in the same second).
+        self.answers["spelleffect"] = answer("spelleffect", mtime=ten + 0.2)
+        for state, want in ((ten + 0.2, 0), (ten + 0.6, 2), (ten - 1, 0)):
+            with self.subTest(mtime=state):
+                self.cache_state = ("1", state)
+                self.assertEqual(self.run_gen("--check")[0], want)
+        self.answers["spelleffect"] = answer("spelleffect", checked="2026-01-02 00:00:00", mtime=ten)
+        self.cache_state = ("1", ten + 1)
+        self.assertEqual(self.run_gen("--check")[0], 2)          # cacheMtime wins over cacheWritten
+        self.cache_state = ("1", ten)
+        self.answers["spelleffect"] = answer("spelleffect", mtime=True)   # no number: cacheWritten
+        self.assertEqual(self.run_gen("--check")[0], 0)
+        for missing in (dict(checked=None), dict(checked=""), dict(checked="yesterday"),
+                        dict(checked=None, mtime=True)):
+            with self.subTest(missing=missing):
+                self.answers["spelleffect"] = answer("spelleffect", **missing)
+                self.assertEqual(self.run_gen("--check")[0], 2)
+
+    def test_cache_state(self):
+        self.assertIsNone(gen.cache_state(self.dir / "none.bin"))              # no cache
+        cache = self.dir / "DBCache.bin"
+        cache.write_bytes(b"XFTH" + b"\0" * 4 + (71427).to_bytes(4, "little") + b"rows")
+        build, mtime = gen.cache_state(cache)
+        self.assertEqual((build, mtime), ("71427", cache.stat().st_mtime))
+        for bad in (b"XFTH\0\0", b"WDC5" + b"\0" * 8):
+            with self.subTest(bad=bad):
+                cache.write_bytes(bad)
+                with self.assertRaisesRegex(gen.DataError, "no client hotfix cache"):
+                    gen.cache_state(cache)
+        # There but unreadable (Codex on #19): a folder stands in for a locked file.
+        with self.assertRaisesRegex(gen.DataError, "can't be read"):
+            gen.cache_state(self.dir)
+
+    def test_build_needs_its_tsv(self):
+        # The TSV names no build: a pinned build with the newest TSV could mix two
+        # builds (Codex on #19), so --build needs --tsv. A recipe spell SpellEffect
+        # lacks is no sign of that (27 on the matching 2026-12-08 / 71309 inputs).
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = gen.main(["--build", BUILD, "--lib", str(self.lib)],
+                            lookup=self.lookup, cache=self.cache, db=self.dir)
+        self.assertEqual((code, self.asked), (2, []))
+        self.assertIn("--build 1.0.0.1 needs --tsv", err.getvalue())
+        self.assertEqual(self.lib.read_text(encoding="utf-8"), "head\n" + gen.MARKER + "\n")
+        self.assertEqual(self.run_gen("--build", BUILD, tsv_row=row(5) + row(6))[0], 0)
+
+    def test_a_failure_writes_nothing(self):
+        self.assertEqual(self.run_gen()[0], 0)
+        before = self.lib.read_text(encoding="utf-8")
+        stale = ("1", "2026-01-02 00:00:00")
+        for setup in (lambda: self.answers.update(itemsparse=answer("itemsparse", "unchecked")),
+                      lambda: setattr(self, "cache_state", stale)):
+            for mode in ((), ("--check",)):
+                with self.subTest(mode=mode):
+                    self.answers = {"spelleffect": answer("spelleffect"), "itemsparse": answer("itemsparse")}
+                    self.cache_state = None
+                    setup()
+                    self.assertEqual(self.run_gen(*mode, tsv_row=row(5, reagents="200x9"))[0], 2)
+                    self.assertEqual(self.lib.read_text(encoding="utf-8"), before)
+
+    def test_a_table_given_by_path_skips_its_lookup(self):
+        code, out, _ = self.run_gen("--itemsparse", str(self.isp))
+        self.assertEqual((code, self.asked), (0, [("spelleffect", BUILD)]))
+        self.assertIn("as given", out)
+        self.asked, self.cache_read = [], 0
+        code, _, _ = self.run_gen("--itemsparse", str(self.isp), "--spelleffect", str(self.se))
+        self.assertEqual((code, self.asked, self.cache_read), (0, [], 0))
+        code, _, err = self.run_gen("--itemsparse", str(self.isp), "--spelleffect", str(self.se),
+                                    "--build", BUILD)
+        self.assertEqual(code, 2)
+        self.assertIn("--build names no table", err)
+
+    def test_no_hotfixes_reads_the_build_files_alone(self):
+        self.hotfix("itemsparse", "ID,RequiredLevel\n100,42\n", 114994)
+        code, out, _ = self.run_gen("--no-hotfixes")
+        self.assertEqual((code, self.asked, self.cache_read), (0, [], 0))
+        self.assertIn("NOT READ (--no-hotfixes)", out)
+        self.assertIn('[5]={186,1,1,2,3,4,100,25,', self.lib.read_text(encoding="utf-8"))
+        self.assertNotIn("Hotfix", self.source_line())
+
+    def test_check_compares_records_not_pushes(self):
+        self.assertEqual(self.run_gen()[0], 0)                       # r8's form: no push
+        same = self.isp.read_text(encoding="utf-8")
+        self.hotfix("itemsparse", same, 114994)                       # a push that changes no record
+        code, out, _ = self.run_gen("--check")
+        self.assertEqual(code, 0)
+        self.assertIn("only Source() would change", out)
+        self.assertIn("ItemSparse 1.0.0.1 + hotfix 114994", out)
+        self.assertEqual(self.run_gen()[0], 0)
+        self.assertIn("itemSparseHotfix = 114994", self.source_line())
+        self.answers["itemsparse"] = answer("itemsparse")             # the push rolled back
+        self.assertEqual(self.run_gen("--check")[0], 0)
+        self.hotfix("itemsparse", "ID,RequiredLevel\n100,42\n", 114995)   # a push with a record
+        self.assertEqual(self.run_gen("--check")[0], 1)
+
+    def test_source_line_forms(self):
+        head = 'refill({ tsv = "t", spellEffect = "1", itemSparse = "1"'
+        for tail, ok in ((" }, {", True), (", spellEffectHotfix = 2 }, {", True),
+                         (", itemSparseHotfix = 3 }, {", True),
+                         (", spellEffectHotfix = 2, itemSparseHotfix = 3 }, {", True),
+                         (", itemSparseHotfix = 3, spellEffectHotfix = 2 }, {", False),
+                         (", itemSparseHotfix = x }, {", False)):
+            with self.subTest(tail=tail):
+                self.assertEqual(bool(gen.SOURCE_LINE.search(head + tail)), ok)
 
 
 if __name__ == "__main__":
