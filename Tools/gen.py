@@ -15,8 +15,10 @@ Inputs, under C:\Projects\WoW\References\Forever:
                                       level of the item a recipe makes
 
 Both tables come from one build: --build, else the newest build that has both.
-The TSV names no build, so a recipe spell SpellEffect has no row for stops it:
-the TSV is from another build (Codex on #19).
+The TSV names no build, so the newest TSV goes with the newest tables, and
+--build needs --tsv, the TSV generated at that build (Codex on #19). A recipe
+spell missing from SpellEffect is no sign of another build: a TSV of
+2026-12-08 lists 27 recipes the client never had (1252979, ...).
 
 Blizzard's server hotfixes (#18). The build files are the tables as the build
 shipped them; the server changes rows after that, and the client keeps those
@@ -255,22 +257,6 @@ def table_rows(path, columns):
                 raise DataError("%s line %d: not one cell per column"
                                 % (Path(path).name, reader.line_num))
             yield row
-
-
-def read_spells(path):
-    return {int(row["SpellID"]) for row in table_rows(path, ("SpellID",))}
-
-
-def same_build(records, spells, build):
-    """Every recipe spell has a SpellEffect row: a TSV and a SpellEffect from different
-    builds would otherwise read quietly, a recipe newer than the table getting no
-    yield (Codex on #19: the 2026-12-15 TSV at 71346, whose SpellEffect lacks 71427's
-    six recipes). The TSV names no build, so its spells are what can be checked."""
-    missing = sorted(set(records) - spells)
-    if missing:
-        raise DataError("SpellEffect %s has no row for %d recipe spell(s) of the TSV (%s): the "
-                        "TSV is from another build; pass that build (--build) or its TSV (--tsv)"
-                        % (build, len(missing), ", ".join(map(str, missing[:10]))))
 
 
 def read_enchants(path):
@@ -525,12 +511,15 @@ def main(argv=None, lookup=wago_where, cache=cache_state, db=REFERENCES / "db"):
     ap.add_argument("--lib", default=str(LIB))
     a = ap.parse_args(argv)
     try:
+        if a.build and not a.tsv:
+            # The TSV names no build: the newest one goes with the newest tables, and
+            # an older build needs the TSV generated at it (Codex on #19).
+            raise DataError("--build %s needs --tsv: the TSV generated at that build" % a.build)
         tsv = Path(a.tsv) if a.tsv else newest(REFERENCES / "recipes", "forever-recipes-*.tsv")
         paths, builds, pushes, log = tables_to_read(a, db, lookup, cache)
         for line in log:
             print(line)
         records, source = build(tsv, paths["spellEffect"], paths["itemSparse"], builds, pushes)
-        same_build(records, read_spells(paths["spellEffect"]), source["spellEffect"])
         lib = Path(a.lib)
         old = lib.read_text(encoding="utf-8")
         new = splice(old, render(records, source))

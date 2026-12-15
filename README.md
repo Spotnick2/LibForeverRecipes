@@ -79,8 +79,8 @@ references on the owner's machine (`C:\Projects\WoW\References\Forever`):
 - `db\forever-spelleffect-<build>.csv` (which spells enchant an item: effect 53; how many items
   a recipe makes: effect 24, Create Item) and `db\forever-itemsparse-<build>.csv` (required
   levels), the client's own tables from wago.tools, both at one build (`--build`, else the
-  newest that has both). The TSV names no build, so `gen.py` checks that SpellEffect has every
-  recipe spell of the TSV, and stops if not: the TSV is from another build.
+  newest that has both). The TSV names no build, so the newest TSV goes with the newest tables,
+  and `--build` needs `--tsv`, the TSV generated at that build.
 
 **With Blizzard's server hotfixes** (#18). A build file is the table as the build shipped. The
 server changes rows after that, and the client keeps those changes in its `DBCache.bin`: at

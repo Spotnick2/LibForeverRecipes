@@ -34,10 +34,9 @@ class Inputs(unittest.TestCase):
         self.isp.write_text("ID,RequiredLevel\n100,25\n101,0\n", encoding="utf-8")
 
     def effects(self, *lines):
-        """The SpellEffect table: spell 5 has an effect that is neither (every recipe
-        spell gen.main reads needs a row), spell 7 enchants, spell 8 creates item 300,
-        then lines, each "spell,effect,item,base,variance"."""
-        body = ["5,0,0,0,0", "7,53,0,0,0", "8,24,300,1,0"] + list(lines)
+        """The SpellEffect table: spell 7 enchants, spell 8 creates item 300, then lines,
+        each "spell,effect,item,base,variance"."""
+        body = ["7,53,0,0,0", "8,24,300,1,0"] + list(lines)
         self.se.write_text(SE_HEAD + "".join("%d,%s\n" % (i, l) for i, l in enumerate(body, 1)),
                            encoding="utf-8")
 
@@ -137,7 +136,7 @@ class Gen(Inputs):
         for bad in ("10", "10,24,100,2", "10,24,100,2,1,extra"):
             with self.subTest(bad=bad):
                 self.effects(bad)
-                with self.assertRaisesRegex(gen.DataError, "line 5: not one cell per column"):
+                with self.assertRaisesRegex(gen.DataError, "line 4: not one cell per column"):
                     self.build(row(10))
         self.effects()
         self.isp.write_text("ID,RequiredLevel\n100,25\n101\n", encoding="utf-8")
@@ -456,13 +455,18 @@ class Hotfixes(Inputs):
         with self.assertRaisesRegex(gen.DataError, "can't be read"):
             gen.cache_state(self.dir)
 
-    def test_the_tsv_and_spelleffect_from_one_build(self):
-        code, _, err = self.run_gen(tsv_row=row(5) + row(6))
-        self.assertEqual(code, 2)
-        self.assertIn("SpellEffect 1.0.0.1 has no row for 1 recipe spell(s) of the TSV (6)", err)
+    def test_build_needs_its_tsv(self):
+        # The TSV names no build: a pinned build with the newest TSV could mix two
+        # builds (Codex on #19), so --build needs --tsv. A recipe spell SpellEffect
+        # lacks is no sign of that (27 on the matching 2026-12-08 / 71309 inputs).
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = gen.main(["--build", BUILD, "--lib", str(self.lib)],
+                            lookup=self.lookup, cache=self.cache, db=self.dir)
+        self.assertEqual((code, self.asked), (2, []))
+        self.assertIn("--build 1.0.0.1 needs --tsv", err.getvalue())
         self.assertEqual(self.lib.read_text(encoding="utf-8"), "head\n" + gen.MARKER + "\n")
-        self.effects("6,0,0,0,0")
-        self.assertEqual(self.run_gen(tsv_row=row(5) + row(6))[0], 0)
+        self.assertEqual(self.run_gen("--build", BUILD, tsv_row=row(5) + row(6))[0], 0)
 
     def test_a_failure_writes_nothing(self):
         self.assertEqual(self.run_gen()[0], 0)
