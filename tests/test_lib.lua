@@ -65,9 +65,15 @@ check("not an enchantment", smelt and smelt.enchant == false)
 -- A level Blizzard's server hotfix gave (#18): the build's ItemSparse lacks 16667's item.
 local hotfixed = lib:Recipe(16667)
 check("a hotfixed item level", hotfixed and hotfixed.level == 52, hotfixed and hotfixed.level)
-check("source names the hotfix it read", src.itemSparseHotfix == 115169, src.itemSparseHotfix)
-local dis = lib:Recipe(13262)
-check("Disenchant is no enchantment", dis and dis.enchant == false and dis.makes == nil)
+check("source names the hotfix it read", src.itemSparseHotfix == 115213, src.itemSparseHotfix)
+local oil = lib:Recipe(25124)
+check("Minor Wizard Oil is Enchanting, no enchantment", oil and oil.line == 333 and oil.enchant == false)
+-- The client files these under no trade-skill category, so no profession window lists
+-- them (#24): the old Basic Campfire, Smelt Obsidian-Infused Thorium Bar, Disenchant,
+-- Find Fish, and Mining's, Herbalism's and Engineering's own spells.
+for _, spell in ipairs({ 818, 1213638, 13262, 43308, 1235230, 1235236, 1235244 }) do
+    check("no recipe " .. spell, lib:Recipe(spell) == nil)
+end
 local n, enchants = 0, 0
 for spell, r in lib:Recipes() do
     n = n + 1
@@ -76,7 +82,7 @@ for spell, r in lib:Recipes() do
         if r.line ~= 333 or r.makes then check("enchantment " .. spell .. " is Enchanting, no item", false) end
     end
 end
-check("every recipe iterates", n == 2191, n)
+check("every recipe iterates", n == 2184, n)
 check("enchantments counted", enchants == 170, enchants)
 
 -- Stations and tools: Explosive Sheep needs an anvil (spell focus 1) and two
@@ -87,7 +93,7 @@ check("Explosive Sheep's station", sheep and sheep.station == 1, sheep and sheep
 check("Explosive Sheep's tools", sheep and sheep.tools and #sheep.tools == 2
       and sheep.tools[1] == 162 and sheep.tools[2] == 14)
 check("Explosive Sheep needs no tool item", sheep and sheep.toolitems == nil)
-local fire = lib:Recipe(818)
+local fire = lib:Recipe(1229737)
 check("Basic Campfire's tool item", fire and fire.toolitems and #fire.toolitems == 1
       and fire.toolitems[1] == 4471)
 check("Basic Campfire needs no station or tool", fire and fire.station == nil and fire.tools == nil)
@@ -99,14 +105,14 @@ for _, r in lib:Recipes() do
     if r.tools then tooled = tooled + 1 end
     if r.toolitems then itemed = itemed + 1 end
 end
-check("stations counted", stations == 985, stations)
-check("tools counted", tooled == 798, tooled)
-check("tool items counted", itemed == 4, itemed)
+check("stations counted", stations == 984, stations)
+check("tools counted", tooled == 796, tooled)
+check("tool items counted", itemed == 3, itemed)
 
 -- Yields, as GetRecipeSchematic gave them on 71309 (docs/FOREVER-PROBE.md): Smelt
 -- Gold makes 1 bar; Crafted Light Shot (3920) makes 200; Minor Wizard Oil (25124),
 -- base points 0, makes 1; Coarse Dynamite (3931) makes 1 to 3 and 3946 makes 1
--- to 5, each with no yield; Disenchant makes no item.
+-- to 5, each with no yield; 2365 makes no item the TSV names.
 check("Smelt Gold makes one", smelt and smelt.yield == 1 and smelt.yieldrange == nil, smelt and smelt.yield)
 local shot = lib:Recipe(3920)
 check("Crafted Light Shot makes 200", shot and shot.yield == 200, shot and shot.yield)
@@ -117,7 +123,8 @@ check("a varying count's range", dyn.yieldrange and #dyn.yieldrange == 2
       and dyn.yieldrange[1] == 1 and dyn.yieldrange[2] == 3)
 local wide = lib:Recipe(3946).yieldrange
 check("a wider range", wide and wide[1] == 1 and wide[2] == 5)
-check("no item, no yield", dis and dis.yield == nil and dis.yieldrange == nil)
+local bare = lib:Recipe(2365)
+check("no item, no yield", bare and bare.makes == nil and bare.yield == nil and bare.yieldrange == nil)
 local yielded, many, ranged, stray = 0, 0, 0, 0
 for _, r in lib:Recipes() do
     if r.yield then
@@ -169,7 +176,7 @@ for _, r in lib:Recipes() do
     end
     if r.cd then onCooldown = onCooldown + 1 end
 end
-check("items counted", withItems == 1665, withItems)
+check("items counted", withItems == 1664, withItems)
 check("recipes with several items counted", several == 8, several)
 check("ilearn counted", ranked == 7, ranked)
 check("favor counted", priced == 314, priced)
@@ -182,7 +189,7 @@ check("Recipe returns a copy", lib:Recipe(3308).reagents[1] == 2776)
 sheep.tools[1] = 0
 check("Recipe copies tools", lib:Recipe(3955).tools[1] == 162)
 fire.toolitems[1] = 0
-check("Recipe copies tool items", lib:Recipe(818).toolitems[1] == 4471)
+check("Recipe copies tool items", lib:Recipe(1229737).toolitems[1] == 4471)
 dyn.yieldrange[1] = 0
 check("Recipe copies the yield range", lib:Recipe(3931).yieldrange[1] == 1)
 taught.items[1], taught.ilearn[2] = 0, 0
@@ -242,7 +249,8 @@ check("incomplete load refuses Revision", not pcall(lib.Revision, lib))
 --    restored to a drop; r7 has Flask of the Titans (17635) at 30 Black Lotus (8846),
 --    before Blizzard's server hotfix lowered it to 20 (AltStable#668); r8 has 16667
 --    with no level, which the hotfixed ItemSparse gives (#18); r9 has 7153 with no
---    items or ilearn (#20). The current copy alone says what an upgrade ends on.
+--    items or ilearn (#20); r10 has the old Basic Campfire (818), which the current
+--    copy drops (#24). The current copy alone says what an upgrade ends on.
 local RELEASES = {
     { minor = 1, spell = 1266893, what = "the old reagents",
       old = function(r) return r.reagents[1] == 2570 end },
@@ -262,6 +270,8 @@ local RELEASES = {
       old = function(r) return r.level == nil and r.makes == 12628 end },
     { minor = 9, spell = 7153, what = "no items",
       old = function(r) return r.items == nil and r.ilearn == nil and r.learn == 125 end },
+    { minor = 10, spell = 818, what = "the old Basic Campfire",
+      old = function(r) return r.line == 185 and r.toolitems[1] == 4471 end },
 }
 local function same(a, b)
     if #a ~= #b then return false end
@@ -269,6 +279,7 @@ local function same(a, b)
     return true
 end
 local function sameRecipe(a, b)
+    if a == nil or b == nil then return a == b end   -- a recipe the current copy dropped
     for k, v in pairs(a) do
         if type(v) == "table" then
             if type(b[k]) ~= "table" or not same(v, b[k]) then return false end
