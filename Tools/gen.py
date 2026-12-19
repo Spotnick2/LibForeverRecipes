@@ -5,8 +5,10 @@ Inputs, under C:\Projects\WoW\References\Forever:
   recipes\forever-recipes-<date>.tsv  the recipe list AltStable's generator writes
                                       from Wowhead's Forever database and the
                                       client's own tables (id, profession, learn,
-                                      colors, makes, source, ..., reagents, station,
-                                      tools, toolitems); the newest
+                                      colors, makes, source, ..., items, reagents,
+                                      station, tools, toolitems, ilearn, cd); the
+                                      newest. ilearn and cd came with 2026-12-19:
+                                      an older TSV stops it
   db\forever-spelleffect-<build>.csv  the client's SpellEffect table (wago.py):
                                       which spells enchant an item (effect 53),
                                       and how many items a recipe makes
@@ -43,9 +45,10 @@ changes only the Source() line: --check notes it and passes, since a release for
 it would carry nothing new. A real refresh (plain gen.py) still writes the new
 Source() line.
 
-Facts only: ids and numbers, no names. A value the generator doesn't know (a
-new profession, a new source word, a malformed field) stops it: nothing is
-written, so a surprise in the reference never ships quietly.
+Facts only: ids and numbers, no names; a cooldown's label is a fixed key (#20).
+A value the generator doesn't know (a new profession, a new source word, a new
+cooldown, a malformed field) stops it: nothing is written, so a surprise in the
+reference never ships quietly.
 """
 import argparse
 import csv
@@ -77,13 +80,17 @@ SKILL_LINES = {
 # Where a recipe is learned, one letter each, in this order.
 SOURCES = {"trainer": "t", "vendor": "v", "drop": "d", "quest": "q", "fished": "f",
            "pickpocketed": "p", "crafted": "c"}
-FAVOR = re.compile(r"^\d+ Merchant's Favor$")   # bought with a currency: a vendor
+# Bought with a currency: a vendor, and the price is the record's favor.
+FAVOR = re.compile(r"([1-9]\d*) Merchant's Favor")
+# The cooldowns a recipe can share. Addons sync these as ids (AltStable), so the
+# spelling is part of the contract: a label not listed here stops the generator.
+COOLDOWNS = {"Transmutes", "Iron to Gold", "Mithril to Truesilver", "Mooncloth"}
 ENCHANT_ITEM = 53                                # SpellEffect.Effect
 CREATE_ITEM = 24                                 # SpellEffect.Effect
-# The line render() writes for Source(), which opens the records' table.
 # The TSV's columns this generator reads: a TSV without one stops it.
-COLUMNS = ("id", "profession", "learn", "colors", "makes", "source", "reagents",
-           "station", "tools", "toolitems")
+COLUMNS = ("id", "profession", "learn", "colors", "makes", "source", "items", "reagents",
+           "station", "tools", "toolitems", "ilearn", "cd")
+# The line render() writes for Source(), which opens the records' table.
 SOURCE_LINE = re.compile(r'^refill\(\{ tsv = "[^"]*", spellEffect = "[^"]*", '
                          r'itemSparse = "[^"]*"(, spellEffectHotfix = \d+)?'
                          r'(, itemSparseHotfix = \d+)? \}, \{$', re.M)
@@ -336,29 +343,50 @@ def read_levels(path):
 
 
 def sources(text, spell):
-    letters = set()
+    """(the source letters, the price in Merchant's Favor), each None when there is none."""
+    letters, favor = set(), None
     for word in (w.strip() for w in text.split(",")):
         if not word:
             continue
-        if FAVOR.match(word):
+        price = FAVOR.fullmatch(word)
+        if price:
+            if favor is not None:
+                raise DataError("spell %d: two Merchant's Favor prices in %r" % (spell, text))
+            favor = int(price.group(1))
             letters.add("v")
         elif word in SOURCES:
             letters.add(SOURCES[word])
         else:
             raise DataError("spell %d: unknown source %r" % (spell, word))
     order = "".join(SOURCES.values())
-    return "".join(c for c in order if c in letters) or None
+    return "".join(c for c in order if c in letters) or None, favor
 
 
-def ids(text, spell, column, one=False):
-    """Ids separated by single spaces, or None when empty. one: at most one id."""
-    parts = text.split(" ") if text else []
+def ids(text, spell, column, one=False, sep=" "):
+    """Ids separated by single `sep`s, or None when empty. one: at most one id."""
+    parts = text.split(sep) if text else []
     if not all(re.fullmatch(r"[1-9]\d*", p) for p in parts) or (one and len(parts) > 1):
         raise DataError("spell %d: %s %r" % (spell, column, text))
     values = [int(p) for p in parts]
     if one:
         return values[0] if values else None
     return values or None
+
+
+def item_ranks(text, spell, items):
+    """[item, rank, ...] from "item:rank" pairs separated by single spaces, or None when
+    empty: the skill a recipe item itself asks for. Each must be one of the recipe's items."""
+    out = []
+    for part in text.split(" ") if text else []:
+        m = re.fullmatch(r"([1-9]\d*):([1-9]\d*)", part)
+        if not m:
+            raise DataError("spell %d: ilearn %r" % (spell, text))
+        item = int(m.group(1))
+        if item not in (items or []) or item in out[::2]:
+            raise DataError("spell %d: ilearn %r: item %d is listed twice or is not in items"
+                            % (spell, text, item))
+        out += [item, int(m.group(2))]
+    return out or None
 
 
 def parse(tsv, enchants, levels, yields):
@@ -405,12 +433,18 @@ def parse(tsv, enchants, levels, yields):
                     raise DataError("spell %d: reagent %r" % (spell, part))
                 reagents += [int(m.group(1)), int(m.group(2))]
             level = levels.get(makes) if makes else None
+            src, favor = sources(row["source"], spell)
+            items = ids(row["items"], spell, "items", sep=",")
+            cooldown = row["cd"] or None
+            if cooldown and cooldown not in COOLDOWNS:
+                raise DataError("spell %d: unknown cooldown %r" % (spell, cooldown))
             records[spell] = [SKILL_LINES[prof], learn] + colors + [
-                makes, level or None, reagents or None, sources(row["source"], spell),
+                makes, level or None, reagents or None, src,
                 1 if spell in enchants else None,
                 ids(row["station"], spell, "station", one=True),
                 ids(row["tools"], spell, "tools"),
-                ids(row["toolitems"], spell, "toolitems")] + list(recipe_yield(yields, spell, makes))
+                ids(row["toolitems"], spell, "toolitems")] + list(recipe_yield(yields, spell, makes)) + [
+                items, item_ranks(row["ilearn"], spell, items), favor, cooldown]
     return records
 
 
@@ -535,6 +569,9 @@ def main(argv=None, lookup=wago_where, cache=cache_state, db=REFERENCES / "db"):
     print("%d recipes (%d make an item: %d a known count, %d a range; %d enchant, %d need a "
           "station, %d a tool), from %s"
           % (len(records), makes, yields, ranges, enchants, stations, tools, inputs(source)))
+    print("%d taught by an item, %d by one with its own skill, %d sold for Merchant's Favor, "
+          "%d on a shared cooldown" % tuple(sum(1 for r in records.values() if r[i])
+                                            for i in (16, 17, 18, 19)))
     if a.check:
         if records_only(new) != records_only(old):
             print("gen.py --check: %s's data would change" % lib.name, file=sys.stderr)

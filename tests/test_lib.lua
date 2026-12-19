@@ -65,7 +65,7 @@ check("not an enchantment", smelt and smelt.enchant == false)
 -- A level Blizzard's server hotfix gave (#18): the build's ItemSparse lacks 16667's item.
 local hotfixed = lib:Recipe(16667)
 check("a hotfixed item level", hotfixed and hotfixed.level == 52, hotfixed and hotfixed.level)
-check("source names the hotfix it read", src.itemSparseHotfix == 114994, src.itemSparseHotfix)
+check("source names the hotfix it read", src.itemSparseHotfix == 115169, src.itemSparseHotfix)
 local dis = lib:Recipe(13262)
 check("Disenchant is no enchantment", dis and dis.enchant == false and dis.makes == nil)
 local n, enchants = 0, 0
@@ -139,6 +139,43 @@ check("yields above one counted", many == 88, many)
 check("ranges counted", ranged == 7, ranged)
 check("each item made has a whole count or a range, never both", stray == 0, stray)
 
+-- What teaches a recipe, its price and its cooldown (#20): 7153 is taught by two items,
+-- 5974 asking for 160 itself, not the recipe's 125; Elixir of Lesser Spirit (1250794)
+-- costs 45 Merchant's Favor; Transmute: Iron to Gold (11479) has its own cooldown and
+-- 17187 shares the transmutes'.
+local taught = lib:Recipe(7153)
+check("a recipe's items", taught and taught.items and #taught.items == 2
+      and taught.items[1] == 4295 and taught.items[2] == 5974)
+check("an item's own skill", taught and taught.learn == 125 and taught.ilearn and #taught.ilearn == 2
+      and taught.ilearn[1] == 5974 and taught.ilearn[2] == 160)
+check("no favor, no cooldown", taught and taught.favor == nil and taught.cd == nil)
+local bought = lib:Recipe(1250794)
+check("a price in Merchant's Favor", bought and bought.favor == 45, bought and bought.favor)
+check("one item, no skill of its own", bought and bought.items and #bought.items == 1
+      and bought.items[1] == 250381 and bought.ilearn == nil)
+check("a cooldown of its own", lib:Recipe(11479).cd == "Iron to Gold", lib:Recipe(11479).cd)
+check("the transmutes' cooldown", lib:Recipe(17187).cd == "Transmutes", lib:Recipe(17187).cd)
+check("no item, no items list", smelt and smelt.items == nil and smelt.ilearn == nil)
+local withItems, several, ranked, priced, onCooldown, loose = 0, 0, 0, 0, 0, 0
+for _, r in lib:Recipes() do
+    if r.items then
+        withItems = withItems + 1
+        if #r.items > 1 then several = several + 1 end
+    end
+    if r.ilearn then ranked = ranked + 1 end
+    if r.favor then
+        priced = priced + 1
+        if not (r.src and r.src:find("v", 1, true)) then loose = loose + 1 end
+    end
+    if r.cd then onCooldown = onCooldown + 1 end
+end
+check("items counted", withItems == 1665, withItems)
+check("recipes with several items counted", several == 8, several)
+check("ilearn counted", ranked == 7, ranked)
+check("favor counted", priced == 314, priced)
+check("every favor recipe has a vendor", loose == 0, loose)
+check("cooldowns counted", onCooldown == 14, onCooldown)
+
 -- 3. Results are copies: a consumer can't corrupt the shared data.
 smelt.reagents[1] = 0
 check("Recipe returns a copy", lib:Recipe(3308).reagents[1] == 2776)
@@ -148,6 +185,9 @@ fire.toolitems[1] = 0
 check("Recipe copies tool items", lib:Recipe(818).toolitems[1] == 4471)
 dyn.yieldrange[1] = 0
 check("Recipe copies the yield range", lib:Recipe(3931).yieldrange[1] == 1)
+taught.items[1], taught.ilearn[2] = 0, 0
+check("Recipe copies items", lib:Recipe(7153).items[1] == 4295)
+check("Recipe copies ilearn", lib:Recipe(7153).ilearn[2] == 160)
 makers[1] = 0
 check("Makers returns a copy", lib:Makers(3577)[1] == 3308)
 
@@ -201,8 +241,8 @@ check("incomplete load refuses Revision", not pcall(lib.Revision, lib))
 --    trainer levels lowered it to 50; r6 has 3174 with no source, which AltStable#666
 --    restored to a drop; r7 has Flask of the Titans (17635) at 30 Black Lotus (8846),
 --    before Blizzard's server hotfix lowered it to 20 (AltStable#668); r8 has 16667
---    with no level, which the hotfixed ItemSparse gives (#18). The current copy alone
---    says what an upgrade ends on.
+--    with no level, which the hotfixed ItemSparse gives (#18); r9 has 7153 with no
+--    items or ilearn (#20). The current copy alone says what an upgrade ends on.
 local RELEASES = {
     { minor = 1, spell = 1266893, what = "the old reagents",
       old = function(r) return r.reagents[1] == 2570 end },
@@ -220,6 +260,8 @@ local RELEASES = {
       old = function(r) return r.reagents[1] == 8846 and r.reagents[2] == 30 end },
     { minor = 8, spell = 16667, what = "no level",
       old = function(r) return r.level == nil and r.makes == 12628 end },
+    { minor = 9, spell = 7153, what = "no items",
+      old = function(r) return r.items == nil and r.ilearn == nil and r.learn == 125 end },
 }
 local function same(a, b)
     if #a ~= #b then return false end
@@ -266,6 +308,9 @@ for _, rel in ipairs(RELEASES) do
     for _, list in pairs(kept(held, 3931)) do if type(list) == "table" then list[1] = 0 end end
     check(tag .. " then current: a kept Recipe can't change a yield range",
           held:Recipe(3931).yieldrange[1] == 1)
+    for _, list in pairs(kept(held, 7153)) do if type(list) == "table" then list[1] = 0 end end
+    check(tag .. " then current: a kept Recipe can't change the items",
+          held:Recipe(7153).items[1] == 4295 and held:Recipe(7153).ilearn[1] == 5974)
     check(tag .. " then current: the current revision", held:Revision() == want.revision, held:Revision())
     check(tag .. " then current: the current record", sameRecipe(held:Recipe(rel.spell), current))
     check(tag .. " then current: the current source", held:Source().tsv == want.tsv, held:Source().tsv)

@@ -14,13 +14,13 @@ import gen  # noqa: E402
 
 SE_HEAD = "ID,SpellID,Effect,EffectItemType,EffectBasePointsF,Variance\n"
 TSV_HEAD = ("id\tprofession\tlearn\tcolors\tmakes\tsource\tstatus\titems\treagents"
-            "\tstation\ttools\ttoolitems\tname\n")
+            "\tstation\ttools\ttoolitems\tilearn\tcd\tname\n")
 
 
 def row(spell, prof="Mining", learn="1", colors="1/2/3/4", makes="100", source="trainer",
-        reagents="200x2 201x1", station="", tools="", toolitems=""):
-    return "\t".join([str(spell), prof, learn, colors, makes, source, "new", "", reagents,
-                      station, tools, toolitems, "x"]) + "\n"
+        reagents="200x2 201x1", station="", tools="", toolitems="", items="", ilearn="", cd=""):
+    return "\t".join([str(spell), prof, learn, colors, makes, source, "new", items, reagents,
+                      station, tools, toolitems, ilearn, cd, "x"]) + "\n"
 
 
 class Inputs(unittest.TestCase):
@@ -53,14 +53,14 @@ class Gen(Inputs):
     def test_record(self):
         records, source = self.build(row(5))
         self.assertEqual(records[5], [186, 1, 1, 2, 3, 4, 100, 25, [200, 2, 201, 1], "t", None,
-                                      None, None, None, None, None])
+                                      None, None, None, None, None, None, None, None, None])
         self.assertEqual(source, {"tsv": "2026-01-01", "spellEffect": "1.0.0.1", "itemSparse": "1.0.0.1"})
 
     def test_station_and_tools(self):
         records, source = self.build(row(5, station="3", tools="162 14", toolitems="4471"),
                                      row(6, station="1"))
-        self.assertEqual(records[5][11:], [3, [162, 14], [4471], None, None])
-        self.assertEqual(records[6][11:], [1, None, None, None, None])
+        self.assertEqual(records[5][11:14], [3, [162, 14], [4471]])
+        self.assertEqual(records[6][11:14], [1, None, None])
         out = gen.render(records, source)
         self.assertIn("[5]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,3,{162,14},{4471}},", out)
         self.assertIn("[6]={186,1,1,2,3,4,100,25,{200,2,201,1},\"t\",nil,1},", out)
@@ -76,10 +76,15 @@ class Gen(Inputs):
 
     def test_a_missing_column_stops(self):
         p = self.dir / "forever-recipes-2026-01-01.tsv"
-        p.write_text(TSV_HEAD.replace("\ttoolitems", "") + "5\tMining\t1\t1/2/3/4\t100\ttrainer"
-                     "\tnew\t\t200x2\t\t\tx\n", encoding="utf-8")
-        with self.assertRaisesRegex(gen.DataError, "toolitems"):
-            gen.build(p, self.se, self.isp)
+        # ilearn and cd: a TSV older than 2026-12-19 has neither (#20).
+        for column in ("items", "toolitems", "ilearn", "cd"):
+            with self.subTest(column=column):
+                at = TSV_HEAD.rstrip("\n").split("\t").index(column)
+                lines = [TSV_HEAD, row(5)]
+                cut = ["\t".join(c for i, c in enumerate(l.split("\t")) if i != at) for l in lines]
+                p.write_text("".join(cut), encoding="utf-8")
+                with self.assertRaisesRegex(gen.DataError, r"lacks the column\(s\) %s$" % column):
+                    gen.build(p, self.se, self.isp)
 
     def test_enchant_from_spelleffect(self):
         records, _ = self.build(row(7, prof="Enchanting", makes=""), row(8, prof="Enchanting", makes=""))
@@ -94,7 +99,7 @@ class Gen(Inputs):
         records, source = self.build(
             row(10), row(11), row(12), row(13, makes="101"), row(14), row(15, makes=""),
             row(16), row(17), row(18), row(19), row(20))
-        y = {spell: tuple(r[14:]) for spell, r in records.items()}
+        y = {spell: tuple(r[14:16]) for spell, r in records.items()}
         self.assertEqual(y[10], (5, None))
         self.assertEqual(y[11], (None, [1, 3]))  # a Variance: base x (1 -/+ V/2), no count
         self.assertEqual(y[12], (1, None))       # base points 0 make 1
@@ -128,7 +133,7 @@ class Gen(Inputs):
         with self.assertRaisesRegex(gen.DataError, "spell 10 creates item 100 in 2 effects"):
             self.build(row(10))
         records, _ = self.build(row(5))       # spell 20 is no recipe: it doesn't matter
-        self.assertEqual(records[5][14:], [None, None])
+        self.assertEqual(records[5][14:16], [None, None])
 
     def test_a_short_or_long_table_row_stops(self):
         # Codex on #10: a row cut before Effect vanished, and one cut before its Variance
@@ -174,6 +179,41 @@ class Gen(Inputs):
     def test_sources(self):
         records, _ = self.build(row(5, source="drop, 30 Merchant's Favor, trainer"))
         self.assertEqual(records[5][9], "tvd")
+
+    def test_items_ilearn_favor_and_cooldown(self):
+        # #20: the four fields r10 appends, in this order.
+        records, source = self.build(
+            row(5, items="4295,5974", ilearn="5974:160 4295:150", source="vendor, 45 Merchant's Favor",
+                cd="Iron to Gold"),
+            row(6, items="6345"), row(9, cd="Transmutes"))
+        self.assertEqual(records[5][9], "v")
+        self.assertEqual(records[5][16:], [[4295, 5974], [5974, 160, 4295, 150], 45, "Iron to Gold"])
+        self.assertEqual(records[6][16:], [[6345], None, None, None])
+        self.assertEqual(records[9][16:], [None, None, None, "Transmutes"])
+        out = gen.render(records, source)
+        self.assertIn('[5]={186,1,1,2,3,4,100,25,{200,2,201,1},"v",nil,nil,nil,nil,nil,nil,'
+                      '{4295,5974},{5974,160,4295,150},45,"Iron to Gold"},', out)
+        self.assertIn('"t",nil,nil,nil,nil,nil,nil,{6345}},', out)
+
+    def test_malformed_items_ilearn_favor_and_cooldown_stop(self):
+        two = "vendor, 45 Merchant's Favor, 60 Merchant's Favor"
+        for bad, why in ((dict(items="4295, 5974"), "items"), (dict(items="4295 5974"), "items"),
+                         (dict(items="0"), "items"), (dict(items="4295,"), "items"),
+                         (dict(items="1,2", ilearn="1:5  2:6"), "ilearn"),
+                         (dict(items="1", ilearn="1"), "ilearn"),
+                         (dict(items="1", ilearn="1:0"), "ilearn"),
+                         (dict(items="1", ilearn="1x5"), "ilearn"),
+                         (dict(items="1", ilearn="2:5"), "item 2 is"),
+                         (dict(ilearn="2:5"), "item 2 is"),
+                         (dict(items="1", ilearn="1:5 1:6"), "item 1 is"),
+                         (dict(source=two), "two Merchant's Favor"),
+                         (dict(source="0 Merchant's Favor"), "unknown source"),
+                         (dict(source="45 Merchant's Favors"), "unknown source"),
+                         (dict(cd="transmutes"), "unknown cooldown"),
+                         (dict(cd="Transmutes "), "unknown cooldown")):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(gen.DataError, why):
+                    self.build(row(5, **bad))
 
     def test_surprises_stop(self):
         for bad in (row(5, prof="Jewelcrafting"), row(5, source="auction"), row(5, learn="ten"),
