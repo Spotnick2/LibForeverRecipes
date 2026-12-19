@@ -31,8 +31,9 @@ in the client's `SpellFocusObject` and `TotemCategory` tables (wago.tools, one p
 
 **`cd` is a key, not a name**, though it reads like one. It's the same in every language, and its
 spellings never change within 1.0, so an addon can save or sync it. What to show is the addon's
-own choice: `C_Spell.GetSpellName` names a cooldown only one recipe has, and the transmutes' needs
-a text of your own.
+own choice. For a cooldown only one recipe has, `C_Spell.GetSpellName(recipe.spell)` gives that
+recipe's name in the player's language (11479: "Transmute: Iron to Gold" in English). Pass the
+spell id, never the key. `"Transmutes"` covers several recipes, so it needs a text of your own.
 - Recipes with the same `cd` share one cooldown, but not its length: from 10 minutes to 47 hours
   for the transmutes.
 - Only cooldowns of 10 minutes or more are recorded, so nil doesn't mean the recipe has none.
