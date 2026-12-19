@@ -23,13 +23,20 @@ For each recipe spell it holds:
 | `items` | `{ item, ... }`: the recipe items that teach it, or nil |
 | `ilearn` | `{ item, skill, item, skill, ... }`: those of `items` that ask for another skill than `learn`, each with the skill it asks for, or nil |
 | `favor` | its price in Merchant's Favor (currency 3402), or nil; `src` then has `v` |
-| `cd` | the cooldown it's on, as a key: `"Transmutes"`, `"Iron to Gold"`, `"Mithril to Truesilver"` or `"Mooncloth"`, or nil. Recipes with the same key share one cooldown |
+| `cd` | the key of the cooldown it's on: `"Transmutes"`, `"Iron to Gold"`, `"Mithril to Truesilver"` or `"Mooncloth"`, or nil when none is recorded (see below) |
 
 Ids and numbers only, no names: the client gives those in the player's own language
 (`C_Item.GetItemNameByID`, `C_Spell.GetSpellName`). A station's and a tool category's names are
 in the client's `SpellFocusObject` and `TotemCategory` tables (wago.tools, one per locale).
-`cd` is the one string besides `src`: a fixed key, the same in every language and spelled the
-same in every release, so an addon can save or sync it. It isn't a text to show.
+
+**`cd` is a key, not a name**, though it reads like one. It's the same in every language, and its
+spellings never change within 1.0, so an addon can save or sync it. What to show is the addon's
+own choice: `C_Spell.GetSpellName` names a cooldown only one recipe has, and the transmutes' needs
+a text of your own.
+- Recipes with the same `cd` share one cooldown, but not its length: from 10 minutes to 47 hours
+  for the transmutes.
+- Only cooldowns of 10 minutes or more are recorded, so nil doesn't mean the recipe has none.
+- The time left comes from the client.
 
 ## Embedding it
 
