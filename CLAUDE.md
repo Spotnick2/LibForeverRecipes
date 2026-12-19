@@ -38,6 +38,8 @@ comparing its old table with this one.
   tables, valid for one `Revision()`.
 - **Record positions are only appended** within 1.0 (`FIELDS`). A new field is a new MINOR.
 - **Each release is a tag `rN`** whose N is the file's MINOR. A data refresh is a new MINOR too.
-- Facts only: ids and numbers, never names.
+- Facts only: ids and numbers (`src` is letter codes), never names. The one exception is `cd`
+  (r10, #20): fixed English keys that AltStable saves and syncs. Never change a released spelling
+  within 1.0.
 - Mutation-test every new test.
 - Every change goes through an issue and a PR. The owner merges.
