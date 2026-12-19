@@ -20,10 +20,16 @@ For each recipe spell it holds:
 | `toolitems` | `{ item, ... }`: the items it needs as a tool (Flint and Tinder), or nil |
 | `yield` | how many of `makes` one craft makes (1, 5, 200, ...), or nil when the count varies |
 | `yieldrange` | `{ min, max }` when the count varies (Coarse Dynamite: `{ 1, 3 }`), or nil |
+| `items` | `{ item, ... }`: the recipe items that teach it, or nil |
+| `ilearn` | `{ item, skill, item, skill, ... }`: those of `items` that ask for another skill than `learn`, each with the skill it asks for, or nil |
+| `favor` | its price in Merchant's Favor (currency 3402), or nil; `src` then has `v` |
+| `cd` | the cooldown it's on, as a key: `"Transmutes"`, `"Iron to Gold"`, `"Mithril to Truesilver"` or `"Mooncloth"`, or nil. Recipes with the same key share one cooldown |
 
 Ids and numbers only, no names: the client gives those in the player's own language
 (`C_Item.GetItemNameByID`, `C_Spell.GetSpellName`). A station's and a tool category's names are
 in the client's `SpellFocusObject` and `TotemCategory` tables (wago.tools, one per locale).
+`cd` is the one string besides `src`: a fixed key, the same in every language and spelled the
+same in every release, so an addon can save or sync it. It isn't a text to show.
 
 ## Embedding it
 
@@ -33,7 +39,7 @@ In your `.pkgmeta`:
 externals:
   Libs/LibForeverRecipes-1.0:
     url: https://github.com/Spotnick2/LibForeverRecipes
-    tag: r9
+    tag: r10
 
 ignore:
   - Libs/LibForeverRecipes-1.0/tests
@@ -58,8 +64,8 @@ local Recipes = LibStub("LibForeverRecipes-1.0")
 local r = Recipes:Recipe(3308)       -- { spell = 3308, line = 186, makes = 3577, reagents = {2776, 1}, ... }
 local spells = Recipes:Makers(3577)  -- { 3308, 11479 }: Gold Bar, smelted or transmuted
 for spell, recipe in Recipes:Recipes() do ... end   -- every recipe, in spell order
-Recipes:Source()                     -- { tsv = "2026-12-15", spellEffect = "1.60.1.71427", itemSparse = ...,
-                                     --   spellEffectHotfix = 115028, itemSparseHotfix = 114994 }
+Recipes:Source()                     -- { tsv = "2026-12-19", spellEffect = "1.60.1.71542", itemSparse = ...,
+                                     --   spellEffectHotfix = 115195, itemSparseHotfix = 115169 }
 Recipes:Revision()                   -- the active revision
 ```
 
@@ -75,7 +81,8 @@ Recipes:Revision()                   -- the active revision
 `Tools/gen.py` writes everything below the marker line of `LibForeverRecipes.lua`, from the shared
 references on the owner's machine (`C:\Projects\WoW\References\Forever`):
 - `recipes\forever-recipes-<date>.tsv`, AltStable's recipe list (from Wowhead's Forever database
-  and the client's own tables), stations and tools included;
+  and the client's own tables), stations and tools included. Its `ilearn` and `cd` columns came
+  with 2026-12-19 (AltStable#719), so an older TSV stops `gen.py`;
 - `db\forever-spelleffect-<build>.csv` (which spells enchant an item: effect 53; how many items
   a recipe makes: effect 24, Create Item) and `db\forever-itemsparse-<build>.csv` (required
   levels), the client's own tables from wago.tools, both at one build (`--build`, else the
